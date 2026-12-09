@@ -6,7 +6,7 @@ import WebKit
 /// determine the space left for the transcript.
 @MainActor final class ConsoleComposer: UIView, UITextViewDelegate, UITextPasteDelegate {
     struct Action: Decodable {
-        let id, label: String
+        let id, intent, label: String
         let enabled: Bool
     }
     struct State: Decodable {
@@ -25,7 +25,7 @@ import WebKit
     private let row = UIStackView()
     private(set) var buttons: [String: UIButton] = [:]
     private var editorHeight: NSLayoutConstraint!
-    private var state: State?
+    private(set) var state: State?
     private var revision = 0
     private var readingAttachments = 0
 
@@ -221,9 +221,7 @@ import WebKit
     func textViewDidChange(_ textView: UITextView) {
         guard let state else { return }
         revision += 1
-        let range = editor.selectedRange
-        call(state.token, "edit", ["revision": revision, "text": editor.text ?? "", "start": range.location,
-                                   "end": NSMaxRange(range), "composing": editor.markedTextRange != nil])
+        call(state.token, "edit", ["revision": revision, "text": editor.text ?? ""])
         updateTextLayout()
     }
 
@@ -235,7 +233,7 @@ import WebKit
             return
         }
         editor.unmarkText()
-        call(state.token, id, ["label": action.label, "text": editor.text ?? ""])
+        call(state.token, id, ["intent": action.intent, "revision": revision, "text": editor.text ?? ""])
     }
 
     private func chooseAttachment(_ source: ConsoleAttachmentPicker.Source, token: String) {
@@ -255,9 +253,9 @@ import WebKit
                         let payload = try await file.payload(for: policy)
                         guard let web = self.web, Console.isPage(web.url), self.state?.token == token else { return }
                         let accepted = try await web.callAsyncJavaScript("""
-                            return await window.consoleComposerAction?.(token, 'pickFile', {batch, file, last})
+                            return await window.consoleComposerV1?.perform(token, 'pickFile', {batch, file, last})
                             """, arguments: ["token": token, "batch": batch, "file": payload, "last": index == files.count - 1],
-                            in: nil, contentWorld: .defaultClient)
+                            in: nil, contentWorld: .page)
                         guard accepted as? Bool == true else { return }
                     }
                 } catch {
@@ -272,9 +270,8 @@ import WebKit
     }
 
     private func key(_ key: String) {
-        guard let state, key != "Enter" || state.completion || readingAttachments == 0 else { return }
-        let range = editor.selectedRange
-        call(state.token, "key", ["key": key, "text": editor.text ?? "", "start": range.location, "end": NSMaxRange(range)])
+        guard let state, editor.markedTextRange == nil, key != "Enter" || state.completion || readingAttachments == 0 else { return }
+        call(state.token, "key", ["key": key, "revision": revision, "text": editor.text ?? ""])
     }
 
     private func updateEnabledActions() {
@@ -291,8 +288,8 @@ import WebKit
 
     private func call(_ token: String, _ action: String, _ payload: [String: Any], completion: (@MainActor @Sendable () -> Void)? = nil) {
         guard let web, Console.isPage(web.url) else { completion?(); return }
-        web.callAsyncJavaScript("return window.consoleComposerAction?.(token, action, payload)",
-            arguments: ["token": token, "action": action, "payload": payload], in: nil, in: .defaultClient,
+        web.callAsyncJavaScript("return await window.consoleComposerV1?.perform(token, action, payload)",
+            arguments: ["token": token, "action": action, "payload": payload], in: nil, in: .page,
             completionHandler: { _ in completion?() })
     }
 

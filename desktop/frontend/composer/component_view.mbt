@@ -230,6 +230,7 @@ fn Entry::action_buttons(
     return [
       {
         id: "goal-set",
+        intent: SetGoal,
         class_name: "send-button",
         title: ui(locale, SetGoal),
         disabled: self.goal_draft.unwrap_or("").is_blank(),
@@ -242,6 +243,7 @@ fn Entry::action_buttons(
     .feedback_submission(input)
     .map(submission => {
       id: "send",
+      intent: SendFeedback,
       class_name: "send-button",
       title: ui(locale, SendLabel),
       disabled: submission is Disabled,
@@ -265,6 +267,13 @@ fn Entry::action_buttons(
       [
         {
           id: "send",
+          intent: if input.presentation.primary_action is SaveQueuedInput(..) {
+            SaveQueuedInput
+          } else if input.shell_command(self.draft) is Some(_) {
+            RunShell
+          } else {
+            SendPrompt
+          },
           class_name: "send-button",
           title: ui(locale, label),
           disabled: !available ||
@@ -287,6 +296,7 @@ fn Entry::action_buttons(
       let actions : Array[ActionButton] = [
         {
           id: "stop",
+          intent: StopRun,
           class_name: "stop-button",
           title: ui(locale, StopLabel),
           disabled: !can_stop,
@@ -314,6 +324,11 @@ fn Entry::action_buttons(
         }
         actions.push({
           id: "send",
+          intent: match submit {
+            Steer => SteerRun
+            Queue => QueueInput
+            SaveQueue => SaveQueuedInput
+          },
           class_name: "send-button",
           title: ui(locale, label),
           disabled: !self.can_send(input),
@@ -348,6 +363,7 @@ fn Entry::view(
   emit : @cmd.Emit[Msg],
   action_emit : @cmd.Emit[Action],
   input : Input,
+  ios? : IOSComposer,
 ) -> @html.Html {
   ignore(locale)
   let goal_mode = input.goal.draft is Some(_)
@@ -359,7 +375,16 @@ fn Entry::view(
     other => other
   }
   let shell_command = input.shell_command(self.draft)
-  let actions = self.action_buttons(locale~, emit, action_emit, input)
+  let (editor_emit, editor_action) = if ios is Some(_) {
+    let owner = self.identity()
+    (
+      emit.map(msg => IOSControl(owner, goal=goal_mode, Editor(msg))),
+      emit.map(action => IOSControl(owner, goal=goal_mode, Parent(action))),
+    )
+  } else {
+    (emit, action_emit)
+  }
+  let actions = self.action_buttons(locale~, editor_emit, editor_action, input)
   // Notices can appear ahead of open disclosures. Key their parent panels as
   // well as their rows so inserting a notice preserves native DOM state.
   let context : Map[String, @html.Html] = Map([])
@@ -508,7 +533,7 @@ fn Entry::view(
   for (id, confirmation) in self.attachment_confirmations(locale, emit) {
     context["attachment-\{id}"] = confirmation
   }
-  View::{
+  let view : View = {
     allow_images: input.presentation.images_enabled,
     images: if can_attach {
       Some(image_emit)
@@ -543,7 +568,7 @@ fn Entry::view(
       input.presentation.placeholder
     },
     disabled: input.presentation.disabled,
-    input: emit.map(value => TextChanged(value)),
+    input: editor_emit.map(value => TextChanged(value)),
     history: if goal_mode {
       None
     } else {
@@ -551,25 +576,27 @@ fn Entry::view(
     },
     keyboard: {
       menu_open: completion is Some(_),
-      prediction: self.prediction_text(input).map(_ => emit(PredictionAccepted)),
+      prediction: self
+      .prediction_text(input)
+      .map(_ => editor_emit(PredictionAccepted)),
       history: if !goal_mode && self.can_recall_history(input) {
-        Some(delta => emit(HistoryMoved(delta)))
+        Some(delta => editor_emit(HistoryMoved(delta)))
       } else {
         None
       },
-      navigate: delta => emit(CompletionMove(delta)),
+      navigate: delta => editor_emit(CompletionMove(delta)),
       complete: if completion is Some({ kind: SlashCommands(_), menu, }) &&
         menu.current() is Some(item) &&
         !(item.choice is PrepareCommand(_)) {
-        emit(TextChanged(item.label))
+        editor_emit(TextChanged(item.label))
       } else {
-        emit(CompletionAccept)
+        editor_emit(CompletionAccept)
       },
-      accept: emit(CompletionAccept),
-      dismiss: emit(CompletionDismiss),
-      submit: emit(SubmitRequested),
+      accept: editor_emit(CompletionAccept),
+      dismiss: editor_emit(CompletionDismiss),
+      submit: editor_emit(SubmitRequested),
       cancel: if goal_mode {
-        Some(emit(GoalCancelled))
+        Some(editor_emit(GoalCancelled))
       } else {
         None
       },
@@ -586,7 +613,11 @@ fn Entry::view(
       self.followup_menu(locale~, input, emit)
     },
     overlay: completion.map(completion => completion.view(locale~, emit)),
-  }.render(locale~)
+  }
+  if ios is Some(host) {
+    host.present(view, locale)
+  }
+  view.render(locale~, native=ios is Some(_))
 }
 
 ///|

@@ -197,7 +197,10 @@ fn Model::transcript_content(self : Model) -> TranscriptContent {
 }
 
 ///|
-fn Model::transcript_input(self : Model) -> @transcript_component.Input {
+fn Model::transcript_input(
+  self : Model,
+  ios_preview? : Ref[IOSPendingPrompt?],
+) -> @transcript_component.Input {
   let font_size = self.display.app_font_size
     .map(size => size.base_pixels())
     .unwrap_or(AppFontSizeDefaultPixels)
@@ -221,7 +224,7 @@ fn Model::transcript_input(self : Model) -> @transcript_component.Input {
       project_menu_open=false,
       project_query="",
       root=None,
-      items=@transcript_component.VisibleRow::history(items),
+      items=cloud_transcript_rows(conversation, items, ios_preview),
       run?=conversation.bind(conversation => cloud_transcript_run(conversation)),
       streaming_response=None,
       streaming_identity="idle",
@@ -249,7 +252,7 @@ fn Model::transcript_input(self : Model) -> @transcript_component.Input {
       project_menu_open=false,
       project_query="",
       root=None,
-      items=@transcript_component.VisibleRow::history(items),
+      items=cloud_transcript_rows(Some(conversation), items, ios_preview),
       older_history=conversation.can_load_older_history(),
       loading_older_history=conversation.history_older_request is Some(_),
       run?=if self.cloud_archived() {

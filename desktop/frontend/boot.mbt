@@ -542,6 +542,8 @@ fn main {
   let android = user_agent.contains(" SeekMoonAndroid/")
   let ios_history = user_agent.contains(" SeekMoonIOS/") &&
     ios_cloud_history_available()
+  let ios_composer = user_agent.contains(" SeekMoonIOS/") &&
+    ios_composer_available()
   let native_sidebar = user_agent.contains(" SeekMoonIOS/") ||
     user_agent.contains(" SeekMoonNativeNav/")
   // The input device is independent of window width: a narrow desktop
@@ -894,11 +896,15 @@ fn main {
         slot => {
           match slot {
             None => @rabbita.Val::constant(@html.nothing)
-            Some(slot) =>
-              @transcript_component.component(
-                state.map(model => model.transcript_input()),
-                transcript_actions(slot),
-              )
+            Some(slot) => {
+              let input = if ios_composer && slot is CloudTranscriptSlot(_) {
+                let preview = Ref(None)
+                state.map(model => model.transcript_input(ios_preview=preview))
+              } else {
+                state.map(model => model.transcript_input())
+              }
+              @transcript_component.component(input, transcript_actions(slot))
+            }
           }
         },
         by=slot => {
@@ -925,6 +931,11 @@ fn main {
       state.map(model => model.locale),
       composer_input,
       emit.map(action => ComposerAction(action)),
+      ios?=if ios_composer {
+        Some(state.map(model => model.ios_composer_presentation()))
+      } else {
+        None
+      },
     )
     composer_reply.val = composer_quote
     composer_result.val = command_result

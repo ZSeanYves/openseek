@@ -497,6 +497,7 @@ fn Model::with_entry(self : Model, entry : Entry) -> Model {
 
 ///|
 priv enum Msg {
+  IOSControl(Identity, goal~ : Bool, IOSCommand)
   PredictionAccepted
   TextChanged(String)
   CompletionMove(Int32)
@@ -846,6 +847,17 @@ fn Model::update(
     )
   }
   match msg {
+    IOSControl(owner, goal~, control) => {
+      // A native command can already be queued when navigation replaces
+      // the chat or when the shared editor switches to its goal.
+      guard owner == input.identity && goal == (input.goal.draft is Some(_)) else {
+        return (self, @cmd.none)
+      }
+      match control {
+        Editor(event) => self.update(input, event, emit, action_emit, locale~)
+        Parent(action) => (self, action_emit(action))
+      }
+    }
     CommandResultReceived(result) =>
       self.command_result(result, emit, action_emit)
     NoticeExpired(id) => {
@@ -1554,10 +1566,23 @@ pub fn component(
   locale : @rabbita.Val[@i18n.Locale],
   input : @rabbita.Val[Input],
   action_emit : @cmd.Emit[Action],
+  ios? : @rabbita.Val[IOSPresentation],
 ) -> (@rabbita.Val[@html.Html], @cmd.Emit[QuoteReply], @cmd.Emit[CommandResult]) {
+  let run : Ref[(@cmd.Cmd) -> Unit] = Ref(_ => ())
   let (state, emit) = @rabbita.create_state_with_input(
     input=input.map2(locale, (input, locale) => (input, locale)),
-    init=(_, context) => (Model(context.0), @cmd.none),
+    init=(_, context) => {
+      (
+        Model(context.0),
+        if ios is Some(_) {
+          @cmd.custom_cmd(scheduler => {
+            run.val = command => scheduler.add(command)
+          })
+        } else {
+          @cmd.none
+        },
+      )
+    },
     update=(state, context, msg, emit) => {
       let (input, locale) = context
       let (next, command) = state.update(input, msg, emit, action_emit, locale~)
@@ -1582,9 +1607,24 @@ pub fn component(
     },
     subscriptions=(state, context, emit) => state.subscriptions(context.0, emit),
   )
-  let html = state.view3(input, locale, (state, input, locale) => {
-    state.active(input).view(locale~, emit, action_emit, input)
-  })
+  let html = match ios {
+    Some(surface) =>
+      state.view4(input, locale, surface, (state, input, locale, surface) => {
+        let host : IOSComposer? = match surface {
+          Hidden => {
+            hide_ios_composer()
+            None
+          }
+          Editing(sending~) =>
+            Some({ run: command => (run.val)(command), sending, })
+        }
+        state.active(input).view(locale~, emit, action_emit, input, ios?=host)
+      })
+    None =>
+      state.view3(input, locale, (state, input, locale) => {
+        state.active(input).view(locale~, emit, action_emit, input)
+      })
+  }
   (
     html,
     emit.map(reply => QuoteReplied(reply)),
