@@ -15,7 +15,9 @@ import {
 }
 
 // Values
-pub fn component(@rabbita.Val[Input], Actions) -> @rabbita.Val[@html.Html]
+pub fn component(@rabbita.Val[Input], Actions, on_jump_ready? : (@cmd.Cmd) -> Unit) -> @rabbita.Val[@html.Html]
+
+pub fn jump_latest_label(@i18n.Locale) -> String
 
 pub fn preserve_prepend_scroll() -> @cmd.Cmd
 

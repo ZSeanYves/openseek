@@ -1943,6 +1943,48 @@ fn Model::minimal_transcript_effective(self : Model) -> Bool {
 }
 
 ///|
+fn Model::cloud_header_terminal(self : Model) -> Bool {
+  !self.narrow &&
+  self.cloud.allow_shell &&
+  self.account is Some(_) &&
+  !self.cloud_archived() &&
+  (self.cloud_identity() is Some(_) || self.cloud_draft_identity() is Some(_))
+}
+
+///|
+fn Model::file_toggle_visible(self : Model) -> Bool {
+  if self.cloud_selected() {
+    file_ctx(self).cloud_files is Some(_)
+  } else {
+    self.file_panel_visible() || self.active_conversation() is Some(_)
+  }
+}
+
+///|
+fn Model::file_toggle_label(self : Model) -> String {
+  shell_text(
+    self.locale,
+    if self.file_panel_visible() {
+      HidePanel
+    } else {
+      ShowPanel
+    },
+  )
+}
+
+///|
+fn Model::terminal_toggle_label(self : Model) -> String {
+  shell_text(
+    self.locale,
+    if self.terminal.is_open() {
+      HideTerminal
+    } else {
+      ShowTerminal
+    },
+  )
+}
+
+///|
 fn Model::terminal_toggle(self : Model, toggle : @cmd.Cmd) -> @html.Html {
   @html.button(
     class=if self.terminal.is_open() {
@@ -1951,14 +1993,7 @@ fn Model::terminal_toggle(self : Model, toggle : @cmd.Cmd) -> @html.Html {
       "panel-toggle terminal-toggle"
     },
     disabled=false,
-    title=shell_text(
-      self.locale,
-      if self.terminal.is_open() {
-        HideTerminal
-      } else {
-        ShowTerminal
-      },
-    ),
+    title=self.terminal_toggle_label(),
     on_click=toggle,
     icon(icon_terminal),
   )
@@ -2075,9 +2110,9 @@ fn console_gate_view(
   console : ConsoleState,
   account_error~ : String?,
   host_incompatible~ : Bool = false,
+  ios_cloud_link~ : Bool = false,
 ) -> @html.Html {
   let card : Array[@html.Html] = []
-  let mut checking = false
   let error = if console.access_error is Some(_) {
     console.access_error.map(failure => failure.text(locale))
   } else {
@@ -2091,7 +2126,6 @@ fn console_gate_view(
   } else if console.page_device is Some(id) {
     match console.auth {
       AuthChecking => {
-        checking = error is None
         card.push(@html.p(error.unwrap_or(shell_text(locale, CheckingSignIn))))
         if error is Some(_) {
           card.push(
@@ -2118,10 +2152,8 @@ fn console_gate_view(
       }
       AuthSignedIn(..) =>
         match console.roster_sync {
-          RosterLoading | RosterRefreshing => {
-            checking = error is None
+          RosterLoading | RosterRefreshing =>
             card.push(@html.p(shell_text(locale, CheckingDevice)))
-          }
           RosterFailed(message) => {
             card.push(@html.h2(shell_text(locale, CannotLoadDevice)))
             card.push(@html.p(message.text(locale)))
@@ -2139,7 +2171,6 @@ fn console_gate_view(
               .find_first(meta => meta.id == id)
             if selected is Some(meta) {
               if meta.online {
-                checking = error is None
                 card.push(
                   @html.h2(
                     dynamic_text(locale, DConnecting(meta.name.to_string())),
@@ -2184,13 +2215,32 @@ fn console_gate_view(
         },
       ),
     )
+    if ios_cloud_link {
+      card.push(
+        @html.a(
+          class="portal-button-link",
+          href="/cloud",
+          match locale {
+            SimplifiedChinese => "返回云端对话"
+            TraditionalChinese => "返回雲端對話"
+            Japanese => "クラウドチャットに戻る"
+            Spanish => "Volver a los chats de la nube"
+            English => "Back to cloud chats"
+          },
+        ),
+      )
+    }
     if error is Some(message) {
       card.push(@html.p(message))
     }
   }
   @html.section(
     class="portal",
-    attrs=@html.Attrs::build().aria_busy(checking.to_string()),
+    attrs=@html.Attrs::build().aria_busy(
+      console
+      .checking_device(host_incompatible, account_error is Some(_))
+      .to_string(),
+    ),
     [
       @html.div(class="portal-inner", [
         @html.header(class="portal-header", [@html.h1("MoonBit 365")]),
@@ -2302,6 +2352,39 @@ fn DeviceMeta::workspace_notice(
 }
 
 ///|
+#derive(Eq, ToJson)
+priv struct RemoteRoster {
+  devices : Array[Json]
+  loading : Bool
+  error : Json
+}
+
+///|
+fn Model::remote_roster(model : Model) -> RemoteRoster {
+  let devices : Array[Json] = model.console.roster.map(device => {
+    let channel = @interop.ChannelId::of_device(device.id)
+    {
+      "id": channel.uri_authority(),
+      "name": device.name,
+      "hostname": device.hostname.map_or(Json::null(), Json::string),
+      "online": device.online,
+      "projectNotice": device.workspace_notice(
+        model.locale,
+        model.device_state(channel),
+      ),
+    }
+  })
+  {
+    devices,
+    loading: model.console.roster_sync.loading(),
+    error: match model.console.roster_sync {
+      RosterFailed(failure) => Json::string(failure.text(model.locale))
+      _ => Json::null()
+    },
+  }
+}
+
+///|
 fn view(
   dispatch : @cmd.Emit[Msg],
   toggle_terminal : @cmd.Cmd,
@@ -2315,6 +2398,7 @@ fn view(
   shell_overlays : (@html.Html, @html.Html, @html.Html),
   workspace_settings_html : @html.Html,
   native_sidebar~ : Bool = false,
+  ios_shell~ : Bool = false,
 ) -> @html.Html {
   let (quick_open_html, selection_actions_html, project_source_html) = shell_overlays
   // Until the relay session and its device exist, the console frame —
@@ -2352,14 +2436,7 @@ fn view(
       } else {
         @html.nothing
       },
-      if !model.narrow &&
-        model.cloud.allow_shell &&
-        model.account is Some(_) &&
-        !model.cloud_archived() &&
-        (
-          model.cloud_identity() is Some(_) ||
-          model.cloud_draft_identity() is Some(_)
-        ) {
+      if model.cloud_header_terminal() {
         model.terminal_toggle(toggle_terminal)
       } else {
         @html.nothing
@@ -2405,6 +2482,7 @@ fn view(
           failure.text(model.locale)
         }),
         host_incompatible=model.host_incompatible(),
+        ios_cloud_link=ios_shell,
       ),
     ]
   } else {
@@ -2553,6 +2631,7 @@ fn view(
           failure.text(model.locale)
         }),
         host_incompatible=true,
+        ios_cloud_link=ios_shell,
       ),
     ]
   } else {
@@ -2578,8 +2657,7 @@ fn view(
       content_class += " terminal-maximized"
     }
   }
-  let content = if (!host_gated || model.navigation.phase is Invalid) &&
-    navigation_notice(dispatch, model) is Some(notice) {
+  let content = if navigation_notice(dispatch, model) is Some(notice) {
     [notice]
   } else {
     content
@@ -2587,47 +2665,26 @@ fn view(
   let page_content = [@html.div(class="topbar", header), ..content]
   let panel_available = !model.cloud_selected() ||
     file_ctx(model).cloud_files is Some(_)
-  let panel_toggle_visible = if model.cloud_selected() {
-    file_ctx(model).cloud_files is Some(_)
-  } else {
-    file_panel_visible || model.active_conversation() is Some(_)
-  }
-  let panel_toggle_label = if file_panel_visible {
-    shell_text(model.locale, HidePanel)
-  } else {
-    shell_text(model.locale, ShowPanel)
-  }
+  let panel_toggle_visible = model.file_toggle_visible()
+  let panel_toggle_label = model.file_toggle_label()
   let sidebar_toggle_label = if model.sidebar_open() {
     @sidebar_messages.text(model.locale, HideSidebar)
   } else {
     @sidebar_messages.text(model.locale, ShowSidebar)
   }
   let sidebar_attrs = @html.Attrs::build().aria_label(sidebar_toggle_label)
-  let sidebar_attrs = if native_sidebar {
+  let sidebar_attrs = if ios_shell {
+    let attrs = sidebar_attrs.data_set("ios-anchor", "menu")
+    if model.ios_has_catalog() {
+      attrs.data_set("ios-navigation", "")
+    } else {
+      attrs
+    }
+  } else if native_sidebar {
     // A paired computer can have zero projects. Give the native browser the
     // same roster and identity that own the WebView's project actions.
-    let devices : Array[Json] = model.console.roster.map(device => {
-      let channel = @interop.ChannelId::of_device(device.id)
-      {
-        "id": channel.uri_authority(),
-        "name": device.name,
-        "hostname": device.hostname.map_or(Json::null(), Json::string),
-        "online": device.online,
-        "projectNotice": device.workspace_notice(
-          model.locale,
-          model.device_state(channel),
-        ),
-      }
-    })
-    let roster : Json = {
-      "devices": devices,
-      "loading": model.console.roster_sync.loading(),
-      "error": match model.console.roster_sync {
-        RosterFailed(failure) => Json::string(failure.text(model.locale))
-        _ => Json::null()
-      },
-    }
-    sidebar_attrs.data_set("remote-roster", roster.stringify())
+    let roster = model.remote_roster()
+    sidebar_attrs.data_set("remote-roster", ToJson::to_json(roster).stringify())
   } else {
     sidebar_attrs
   }
@@ -2637,31 +2694,47 @@ fn view(
     @html.button(
       class="sidebar-toggle",
       title=sidebar_toggle_label,
-      on_click=dispatch(ToggleSidebar),
+      on_click=if ios_shell {
+        @cmd.custom_cmd(scheduler => {
+          if !ios_open_navigation() {
+            scheduler.add(dispatch(ToggleSidebar))
+          }
+        })
+      } else {
+        dispatch(ToggleSidebar)
+      },
       attrs=sidebar_attrs,
       icon(icon_layout_sidebar_left),
     ),
     sidebar_html,
-    @html.div(class=content_class, [
-      // One fixed control owns both states, outside the animated pane tracks.
-      @html.button(
-        class=if panel_toggle_visible {
-          "panel-toggle right-panel-toggle"
-        } else {
-          "panel-toggle right-panel-toggle hidden"
-        },
-        title=panel_toggle_label,
-        attrs=@html.Attrs::build()
-          .aria_label(panel_toggle_label)
-          .aria_expanded(file_panel_visible.to_string())
-          .disabled(!panel_available),
-        on_click=toggle_right_panel,
-        icon(icon_layout_sidebar_right),
-      ),
-      @html.main_(page_content),
-      right_panel_html,
-      terminal_html,
-    ]),
+    @html.div(
+      class=content_class,
+      attrs=if ios_shell {
+        @html.Attrs::build().data_set("ios-anchor", "content")
+      } else {
+        @html.Attrs::build()
+      },
+      [
+        // One fixed control owns both states, outside the animated pane tracks.
+        @html.button(
+          class=if panel_toggle_visible {
+            "panel-toggle right-panel-toggle"
+          } else {
+            "panel-toggle right-panel-toggle hidden"
+          },
+          title=panel_toggle_label,
+          attrs=@html.Attrs::build()
+            .aria_label(panel_toggle_label)
+            .aria_expanded(file_panel_visible.to_string())
+            .disabled(!panel_available),
+          on_click=toggle_right_panel,
+          icon(icon_layout_sidebar_right),
+        ),
+        @html.main_(page_content),
+        right_panel_html,
+        terminal_html,
+      ],
+    ),
     remove_device_dialog(dispatch, model),
     delete_modal(
       locale=model.locale,
@@ -2751,7 +2824,7 @@ fn view(
     model.bridge_state() is BridgeLost(message) {
     children.push(bridge_lost_overlay(locale=model.locale, message))
   }
-  if native_sidebar && model.console.auth is AuthSignedIn(..) {
+  if native_sidebar && !ios_shell && model.console.auth is AuthSignedIn(..) {
     // The native pull gesture invokes the same command as Settings. Its
     // completion follows the roster generation even for an unchanged reply.
     children.push(
@@ -2767,7 +2840,15 @@ fn view(
       ),
     )
   }
-  @html.div(class=app_shell_class(model.sidebar_open()), children)
+  @html.div(
+    class=app_shell_class(model.sidebar_open()),
+    attrs=if ios_shell {
+      @html.Attrs::build().data_set("ios-anchor", "shell")
+    } else {
+      @html.Attrs::build()
+    },
+    children,
+  )
 }
 
 ///|

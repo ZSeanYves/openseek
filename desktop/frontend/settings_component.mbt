@@ -1,4 +1,21 @@
 ///|
+fn available_settings_sections(
+  desktop~ : Bool,
+  host~ : Bool,
+  account~ : Bool,
+) -> Array[SettingsSection] {
+  let sections : Array[SettingsSection] = [
+    General,
+    Appearance,
+    Engine,
+    Connectors,
+    Remote,
+    Data,
+  ]
+  sections.filter(section => section.available(desktop~, host~, account~))
+}
+
+///|
 fn settings_component(
   state : @rabbita.Val[Model],
   device : @rabbita.Val[DeviceState?],
@@ -12,17 +29,7 @@ fn settings_component(
       desktop,
       host,
       account,
-    ) => {
-      let sections : Array[SettingsSection] = [
-        General,
-        Appearance,
-        Engine,
-        Connectors,
-        Remote,
-        Data,
-      ]
-      sections.filter(section => section.available(desktop~, host~, account~))
-    })
+    ) => available_settings_sections(desktop~, host~, account~))
   let bridges = state
     .map(m => m.devices)
     .map(devices => {

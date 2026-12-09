@@ -34,7 +34,9 @@ fn skills_detail_dialog_view(
         }),
       ])
     },
-    attrs=@html.Attrs::build().aria_labelledby("skill-detail-dialog-title"),
+    attrs=@html.Attrs::build()
+      .aria_labelledby("skill-detail-dialog-title")
+      .data_set("ios-anchor", "skillDetail"),
     on_cancel=dispatch(Skills(@skills.BackToList)),
     [
       @rui.dialog_header([

@@ -1201,3 +1201,27 @@ fn remove_console_device(
     { ..model, console: { ..model.console, device_removal: Removing(id), }, },
   )
 }
+
+///|
+fn ConsoleState::checking_device(
+  self : ConsoleState,
+  incompatible : Bool,
+  account_error : Bool,
+) -> Bool {
+  guard !account_error &&
+    self.access_error is None &&
+    self.page_device is Some(id) else {
+    return false
+  }
+  match self.auth {
+    AuthChecking => true
+    AuthSignedIn(..) if !incompatible =>
+      match self.roster_sync {
+        RosterLoading | RosterRefreshing => true
+        RosterReady =>
+          self.roster.any(device => device.id == id && device.online)
+        _ => false
+      }
+    _ => false
+  }
+}

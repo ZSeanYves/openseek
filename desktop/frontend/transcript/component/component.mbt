@@ -369,6 +369,7 @@ fn Model::update(
 pub fn component(
   input : @rabbita.Val[Input],
   actions : Actions,
+  on_jump_ready? : (@cmd.Cmd) -> Unit,
 ) -> @rabbita.Val[@html.Html] {
   let localization = @localization.Localization()
   let synced_artifact_context = Ref(("", "", 0))
@@ -409,6 +410,10 @@ pub fn component(
       )
     },
   )
+  let jump_latest = emit(JumpToLatest)
+  if on_jump_ready is Some(ready) {
+    ready(jump_latest)
+  }
   // Every stream child renders in its own branch, keyed by the block within
   // its stream. A streaming delta then recomputes only the live block's Html;
   // each settled row keeps the Html it already has.
@@ -554,7 +559,7 @@ pub fn component(
           })
         },
       ),
-      on_jump_latest=emit(JumpToLatest),
+      on_jump_latest=jump_latest,
     )
   })
 }

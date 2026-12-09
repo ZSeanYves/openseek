@@ -6,7 +6,7 @@ struct ConsoleSkillsBar: View {
             let id, label: String
             let disabled, selected: Bool
         }
-        let title, theme: String
+        let title, theme, token: String
         let close: Action
         let refresh: Action?
         let tabs: [Action]

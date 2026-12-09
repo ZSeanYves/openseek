@@ -307,6 +307,11 @@ fn TranscriptSectionKey::stream(input : Input) -> TranscriptSectionKey {
 }
 
 ///|
+pub fn jump_latest_label(locale : @i18n.Locale) -> String {
+  ui(locale, JumpLatest)
+}
+
+///|
 fn TranscriptSectionKey::jump_latest() -> TranscriptSectionKey {
   { value: "jump-latest", }
 }
@@ -673,8 +678,9 @@ fn section_children(
       @html.div(class="jump-latest-wrap", [
         @html.button(
           class="jump-latest",
+          attrs=@html.Attrs::build().data_set("ios-anchor", "jump"),
           type_="button",
-          title=ui(locale, JumpLatest),
+          title=jump_latest_label(locale),
           on_click=on_jump_latest,
           @icons.icon(@icons.icon_arrow_down),
         ),

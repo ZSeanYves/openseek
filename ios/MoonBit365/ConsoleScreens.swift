@@ -48,7 +48,7 @@ struct ConsoleCloudChat: Decodable, Identifiable {
 struct ConsoleCatalog: Decodable {
     struct Chat: Decodable, Identifiable {
         let id, title: String
-        let current: Bool
+        let current, enabled: Bool
         let channel: String?
     }
     struct Project: Decodable, Identifiable {
@@ -93,6 +93,7 @@ struct ConsoleCatalog: Decodable {
             }
         }
     }
+    let token: String
     let tools: [Tool]
     let remote: Remote
     let canCreate, canImport, canRetry, inWorkspace: Bool

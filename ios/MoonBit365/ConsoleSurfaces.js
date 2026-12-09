@@ -1,4 +1,4 @@
-// Layout and modal presentation for the hosted console, in WebKit's isolated world.
+// Layout and modal presentation for the hosted console, for UIKit.
 function consoleViewportFits() {
     // WebKit can still report scale > 1 after dismissing skill search even
     // when the full layout fits. Match native controls to the visible width.
@@ -13,9 +13,9 @@ function consoleColorChannels(cssColor) {
 
 // Register the web-owned controls with UIKit. The DOM still owns the form,
 // file picker, tab strip and scroll action, including their keyboard behavior.
-function installHostedGlass(bridge) {
+function installHostedGlass(bridge, presentation) {
     const root = document.documentElement;
-    const transfers = '#session-import-dialog, #conversation-export-dialog, #file-share-dialog';
+    const transfers = '[data-ios-anchor="transfer"]';
     const contrast = matchMedia('(prefers-contrast: more)');
     const reduced = matchMedia('(prefers-reduced-transparency: reduce)');
     let frame, last, jump, transfer, token, opening;
@@ -25,11 +25,11 @@ function installHostedGlass(bridge) {
     function schedule() {
         if (!frame) frame = requestAnimationFrame(() => { frame = 0; update(); });
     }
-    window.consoleTransferKeyboard = (moving, visible) => {
+    function keyboard(moving, visible) {
         keyboardMoving = moving;
         keyboardVisible = visible;
         if (opening || transfer) schedule();
-    };
+    }
     function bounds(node) {
         if (!node || getComputedStyle(node).visibility !== 'visible') return null;
         const {x, y, width, height} = node.getBoundingClientRect();
@@ -61,17 +61,12 @@ function installHostedGlass(bridge) {
         token = next;
         if (token) root.dataset.iosTransferGlass = 'pending';
     }
-    window.consoleGlassPrepared = (id, available) => {
+    function prepared(id, available) {
         if (id !== token || root.dataset.iosTransferGlass !== 'pending') return false;
         root.dataset.iosTransferGlass = available ? 'shown' : 'web';
         schedule();
         return true;
-    };
-    window.consoleJumpLatest = () => {
-        if (!jump?.isConnected || !reachableJump(jump)) return false;
-        jump.click();
-        return true;
-    };
+    }
     function reachableJump(node) {
         const r = bounds(node);
         return r && !document.querySelector('dialog:modal, [popover]:popover-open') &&
@@ -82,10 +77,11 @@ function installHostedGlass(bridge) {
             opening = null;
             bridge.postMessage({event: 'transferBackdrop', token: null});
         }
+        const {route, owner} = presentation();
         const fits = consoleViewportFits() && !visualViewport?.offsetLeft && !visualViewport?.offsetTop;
         const dialogs = document.querySelectorAll('dialog[open]');
         const modal = dialogs.length === 1 && dialogs[0].matches(':modal') ? dialogs[0] : null;
-        const app = modal?.matches(transfers) && (modal.closest('.app') || document.getElementById('app'));
+        const app = modal?.matches(transfers) && modal.closest('[data-ios-anchor=shell]');
         const opaque = root.hasAttribute('data-ios-opaque') || contrast.matches || reduced.matches;
         const theme = root.dataset.theme || 'system';
         const editableField = modal?.querySelector(':focus:read-write');
@@ -106,14 +102,14 @@ function installHostedGlass(bridge) {
                 pane.toggleAttribute('data-ios-transfer-pane', true);
             }
         }
-        const candidate = fits && !dialogs.length && document.querySelector('#transcript .jump-latest');
+        const candidate = fits && !dialogs.length && document.querySelector('[data-ios-anchor=jump]');
         const next = candidate && reachableJump(candidate) ? candidate : null;
         if (next !== jump) {
             if (jump) { jump.removeAttribute('data-ios-jump'); jump.removeAttribute('aria-hidden'); jump.removeAttribute('tabindex'); }
             jump = next;
             if (jump) { jump.dataset.iosJump = ''; jump.setAttribute('aria-hidden', 'true'); jump.tabIndex = -1; }
         }
-        const file = fits && !opaque && !dialogs.length ? document.querySelector('.content.panel-open > .editor .editor-tabsbar') : null;
+        const file = fits && !opaque && !dialogs.length && route?.fileOpen ? document.querySelector('[data-ios-anchor=fileTabs]') : null;
         const fileRect = bounds(file);
         if (fileRect) root.style.setProperty('--ios-file-bar-height', fileRect.height + 'px');
         root.toggleAttribute('data-ios-file-glass', !!fileRect);
@@ -124,7 +120,7 @@ function installHostedGlass(bridge) {
             observed = nodes;
         }
         const data = {theme, file: fileRect,
-            jump: bounds(jump), label: jump?.title,
+            jump: bounds(jump), label: jump ? route?.jumpLabel : null, owner: jump ? owner : null,
             transfer: token && root.dataset.iosTransferGlass !== 'web' && rect ? {token, rect} : null};
         const key = JSON.stringify(data);
         if (last !== key) { last = key; bridge.postMessage({event: 'glass', data}); }
@@ -135,182 +131,8 @@ function installHostedGlass(bridge) {
     document.addEventListener('focusout', schedule);
     new MutationObserver(schedule).observe(root, {attributes: true, attributeFilter: ['data-ios-opaque']});
     document.addEventListener('scroll', () => { if (jump || transfer) schedule(); }, {capture: true, passive: true});
-    document.addEventListener('transitionend', event => {
-        if (transfer || event.target.matches?.('.editor, .content')) schedule();
+    document.addEventListener('transitionend', () => {
+        if (transfer || presentation().route?.fileOpen) schedule();
     }, true);
-    return update;
-}
-
-function installConsoleSurfaces(mobile, bridge, scheduleUpdate, accountIdentity) {
-    const root = document.documentElement;
-    const hostedGlass = mobile.hostedGlass ? installHostedGlass(bridge) : null;
-    const media = matchMedia('(prefers-color-scheme: dark)');
-    media.addEventListener('change', scheduleUpdate);
-    let lastPanel, panelMode, panelFrame, panelMessage;
-
-    // Only represent recognized settings forms. Retain the live elements for
-    // actions so an item which disappears or becomes disabled cannot be invoked.
-    const identities = new WeakMap();
-    const pageID = crypto.randomUUID();
-    let nextID = 0;
-    const actions = new Map();
-    function controlID(node) {
-        if (!identities.has(node)) identities.set(node, pageID + '-' + ++nextID);
-        const id = identities.get(node);
-        actions.set(id, node);
-        return id;
-    }
-    const label = node => node?.textContent.trim() || '';
-    const buttonData = b => ({
-        id: controlID(b), sourceID: b.id, label: b.title && b.matches('[role=option]') ? b.title :
-            label(b) || b.getAttribute('aria-label') || b.title || '',
-        kind: b.matches('a[href]') ? 'link' : b.matches('[role=switch]') ? 'toggle' : b.matches('[aria-haspopup=listbox]') ? 'picker' :
-            b.hasAttribute('aria-pressed') ? 'segment' : 'button',
-        selected: ['aria-selected','aria-checked','aria-pressed'].some(attr => b.getAttribute(attr) === 'true'),
-        disabled: b.disabled === true, danger: b.matches('.danger,[data-variant="destructive"]')
-    });
-    let overview = false;
-    let selectGeneral = false;
-    window.consoleSettingsOverview = () => {
-        overview = true;
-        selectGeneral = true;
-        scheduleUpdate();
-    };
-    document.addEventListener('close', event => {
-        if (event.target.id === 'settings-dialog' && !event.target.open) {
-            overview = false;
-            selectGeneral = false;
-            scheduleUpdate();
-        }
-    }, true);
-
-    const authorizationLink = '#settings-panel-connectors .form-row-controls a.button[href][target="_blank"]';
-    function settings() {
-        const dialog = document.querySelector('#settings-dialog[open]');
-        if (!dialog) return null;
-        if (document.querySelector('dialog[open]:not(#settings-dialog)')) return null;
-        if (selectGeneral) {
-            selectGeneral = false;
-            const general = dialog.querySelector('#settings-tab-general:enabled');
-            if (general && general.getAttribute('aria-selected') !== 'true') general.click();
-        }
-        const tab = dialog.querySelector('.settings-tab[aria-selected="true"]');
-        const panel = tab && document.getElementById(tab.getAttribute('aria-controls'));
-        if (!panel || !panel.getClientRects().length || !dialog.contains(panel)) return null;
-        const section = panel.querySelector('.form-section');
-        const close = dialog.querySelector('[data-slot="dialog-close"]');
-        if (!close) return null;
-        const page = {
-            overview, identity: accountIdentity(), title: label(tab), section: panel.id, close: controlID(close), theme: root.dataset.theme || 'system',
-            sections: Array.from(dialog.querySelectorAll('.settings-tab'), buttonData)
-        };
-        const connectors = panel.id === 'settings-panel-connectors';
-        // General and Appearance own cards outside this row projection; Data also owns privacy.
-        if ((!connectors && panel.id !== 'settings-panel-remote') ||
-            !section || panel.querySelectorAll('.form-section').length !== 1 || panel.querySelector('input,textarea,select') ||
-            Array.from(panel.querySelectorAll('a[href]')).some(a => !a.matches(authorizationLink))) {
-            return {...page, hosted: true, canvas: consoleColorChannels(getComputedStyle(dialog).backgroundColor),
-                actions: [], rows: [], alerts: [], picker: null};
-        }
-        const rows = Array.from(section.querySelectorAll('.form-row:not([hidden])'), row => {
-            const controls = row.querySelector('.form-row-controls');
-            const texts = Array.from(controls?.children || [])
-                .filter(el => !el.matches('button,img,a') && !el.querySelector('button') &&
-                    !(connectors && el.matches('.form-row-status')))
-                .map(label).filter(Boolean);
-            const img = controls?.querySelector('img.console-avatar');
-            const src = img && URL.canParse(img.src) ? new URL(img.src) : null;
-            return {
-                id: controlID(row), title: label(row.querySelector('.form-row-label')),
-                detail: label(row.querySelector('.form-row-description:not(.form-row-controls *)')),
-                values: texts, avatar: src?.protocol === 'https:' && !src.username && !src.password ? src.href : null,
-                statuses: connectors ? Array.from(controls?.querySelectorAll('.form-row-status') || [], el => ({
-                    text: label(el), kind: el.matches('code') ? 'code' : el.matches('.danger') ? 'error' :
-                        el.matches('.success') ? 'success' : 'status'
-                })) : [],
-                controls: Array.from(controls?.querySelectorAll('button:not([role=option]),a.button[href]') || [], buttonData)
-            };
-        });
-        const trigger = panel.querySelector('button[aria-haspopup=listbox][aria-expanded=true]');
-        const list = trigger && document.getElementById(trigger.getAttribute('aria-controls'));
-        return {
-            ...page, hosted: false, heading: connectors ? label(section.querySelector('.form-section-header h2')) : null,
-            actions: Array.from(section.querySelectorAll('.form-section-actions button'), buttonData),
-            rows, alerts: Array.from(section.querySelectorAll('[role=alert]')).filter(el => !el.closest('.form-row')).map(label),
-            picker: list ? {title: trigger.getAttribute('aria-label') || label(trigger), close: controlID(trigger),
-                options: Array.from(list.querySelectorAll('button[role=option]'), buttonData)} : null
-        };
-    }
-    window.consoleSettingsAction = id => {
-        const node = actions.get(id);
-        if (!node?.isConnected || node.disabled ||
-            !(node instanceof HTMLButtonElement || (node.matches(authorizationLink) && ['https:', 'http:'].includes(node.protocol))) ||
-            (!node.getClientRects().length && !node.matches('.settings-tab,[data-slot="dialog-close"]'))) return false;
-        if (document.querySelector('dialog[open]:not(#settings-dialog)') ||
-            !node.closest('#settings-dialog[open]')) return false;
-        if (node.matches('.settings-tab')) overview = false;
-        node.click();
-        scheduleUpdate();
-        return true;
-    };
-
-    function skillsDialog() {
-        if (!mobile.nativeMenu || document.querySelector('dialog[open]:not(#skills-dialog, #skill-detail-dialog)')) return null;
-        const detail = document.querySelector('#skill-detail-dialog:modal');
-        if (detail) return detail;
-        const list = document.querySelector('#skills-dialog:modal');
-        return list?.querySelector('.skills-page')?.getClientRects().length ? list : null;
-    }
-
-    function skillsBar(dialog) {
-        if (!dialog) return null;
-        const close = dialog.querySelector('[data-slot="dialog-close"]');
-        const title = label(dialog.querySelector('[data-slot="dialog-title"]'));
-        if (!close || !title) return null;
-        const detail = dialog.id === 'skill-detail-dialog';
-        const refresh = detail ? null : dialog.querySelector('.skills-refresh');
-        const tabs = Array.from(dialog.querySelectorAll('.skills-toolbar .skills-tab'));
-        if (!detail && (!tabs.some(tab => tab.getAttribute('aria-selected') === 'true') || tabs.some(tab => tab.disabled))) return null;
-        return {title, detail, theme: root.dataset.theme || 'system', close: buttonData(close),
-            refresh: refresh && buttonData(refresh), tabs: tabs.map(tab => ({
-                ...buttonData(tab), label: Array.from(tab.children, label).filter(Boolean).join(' ') || label(tab)
-            }))};
-    }
-    window.consoleSkillsAction = id => {
-        const node = actions.get(id);
-        const dialog = skillsDialog();
-        if (!dialog || !node?.isConnected || node.disabled || !dialog.contains(node) ||
-            !node.matches('[data-slot="dialog-close"], .skills-refresh, .skills-toolbar .skills-tab')) return false;
-        node.click();
-        scheduleUpdate();
-        return true;
-    };
-    return () => {
-        hostedGlass?.();
-        actions.clear();
-        const dialog = skillsDialog();
-        const skills = skillsBar(dialog);
-        const page = skills ? null : settings();
-        let mode = null;
-        if (skills) mode = skills.detail ? 'detail' : 'list';
-        if (page) mode = page.hosted && !page.overview ? 'toolbar' : 'settings';
-        const message = {event: 'panel', mode, data: skills || page};
-        const key = JSON.stringify(message);
-        if (key === lastPanel) return;
-        lastPanel = key;
-        if (skills) root.dataset.iosSkillsBar = mode;
-        else delete root.dataset.iosSkillsBar;
-        root.toggleAttribute('data-ios-settings-bar', mode === 'toolbar');
-        panelMessage = message;
-        const revealsPage = panelMode && panelMode !== mode;
-        panelMode = mode;
-        // Keep the outgoing native surface in place while WebKit paints the
-        // editor or conversation that the smaller toolbar will expose.
-        if (panelFrame) return;
-        if (revealsPage) panelFrame = requestAnimationFrame(() => {
-            panelFrame = 0;
-            bridge.postMessage(panelMessage);
-        });
-        else bridge.postMessage(message);
-    };
+    return {update, keyboard, prepared, canJump: () => jump?.isConnected && reachableJump(jump)};
 }

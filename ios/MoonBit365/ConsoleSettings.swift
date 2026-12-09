@@ -7,6 +7,7 @@ struct ConsoleSettings: Decodable {
     }
     struct Control: Decodable, Identifiable {
         let id, sourceID, label, kind: String
+        let url: URL?
         let selected, disabled, danger: Bool
     }
     struct Row: Decodable, Identifiable {
@@ -25,7 +26,7 @@ struct ConsoleSettings: Decodable {
         let title, close: String
         let options: [Control]
     }
-    let title, section, close, theme: String
+    let title, section, close, theme, token: String
     let overview, hosted: Bool
     let identity: Identity
     let canvas: [CGFloat]?
@@ -34,25 +35,15 @@ struct ConsoleSettings: Decodable {
     let alerts: [String]
     let picker: Choices?
     let heading: String?
-    let archive: Archive?
 
     var showsWebContent: Bool { hosted && !overview }
 
-    var accountPreferences: [Row] {
-        guard !hosted, section == "settings-panel-general", let account = sections.first(where: { $0.sourceID == "settings-tab-general" }),
-              rows.first?.title == account.label else { return [] }
-        return rows.dropFirst().filter { row in
-            row.controls.contains { $0.kind == "toggle" } ||
-                (row.controls.isEmpty && !row.detail.isEmpty && !row.values.isEmpty)
-        }
-    }
 }
 
 struct ConsoleSettingsScreen: View {
     let page: ConsoleSettings
     let overview: () -> Void
     let perform: (String) -> Void
-    let filterArchive: (String, String) -> Void
 
     private enum Level: Hashable { case section, choices }
 
@@ -91,8 +82,6 @@ struct ConsoleSettingsScreen: View {
                                     .toolbarBackground(hostedBackground, for: .navigationBar)
                                     .toolbarBackground(.visible, for: .navigationBar)
                             }
-                        } else if let archive = page.archive {
-                            ConsoleArchiveSettings(archive: archive, perform: perform, setFilter: filterArchive)
                         } else {
                             form(choices: level == .choices ? page.picker : nil)
                         }
@@ -106,11 +95,11 @@ struct ConsoleSettingsScreen: View {
     private var settingsHome: some View {
         ScrollView {
             VStack(spacing: 24) {
-                if let account = page.sections.first(where: { $0.sourceID == "settings-tab-general" }) {
+                if let account = page.sections.first(where: { $0.sourceID == "general" }) {
                     sectionButton(account, account: true)
                         .consoleGlass(in: RoundedRectangle(cornerRadius: 23))
                 }
-                let others = page.sections.filter { $0.sourceID != "settings-tab-general" }
+                let others = page.sections.filter { $0.sourceID != "general" }
                 if !others.isEmpty {
                     VStack(spacing: 0) {
                         ForEach(others) { section in
@@ -119,26 +108,7 @@ struct ConsoleSettingsScreen: View {
                         }
                     }.consoleGlass(in: RoundedRectangle(cornerRadius: 23))
                 }
-                if !page.accountPreferences.isEmpty {
-                    VStack(alignment: .leading, spacing: 0) {
-                        ForEach(page.accountPreferences) { row in
-                            VStack(alignment: .leading, spacing: 6) {
-                                HStack {
-                                    Text(verbatim: row.title)
-                                    Spacer()
-                                    actions(row.controls)
-                                }
-                                if !row.detail.isEmpty {
-                                    Text(verbatim: row.detail).font(.footnote).foregroundStyle(.secondary)
-                                }
-                                ForEach(Array(row.values.enumerated()), id: \.offset) { _, value in
-                                    Text(verbatim: value).font(.footnote).foregroundStyle(.secondary)
-                                }
-                            }.padding(16)
-                            if row.id != page.accountPreferences.last?.id { Divider().padding(.leading, 16) }
-                        }
-                    }.consoleGlass(in: RoundedRectangle(cornerRadius: 23))
-                }
+
             }
             .padding(16)
         }
@@ -164,17 +134,17 @@ struct ConsoleSettingsScreen: View {
             }
             .padding(.horizontal, 16).padding(.vertical, 8).frame(minHeight: 54).contentShape(Rectangle())
         }
-        .buttonStyle(.plain).disabled(section.disabled).accessibilityIdentifier(section.sourceID)
+        .buttonStyle(.plain).disabled(section.disabled).accessibilityIdentifier("settings-tab-" + section.sourceID)
     }
 
     private func symbol(for id: String) -> String {
         switch id {
-        case "settings-tab-general": "gearshape"
-        case "settings-tab-appearance": "paintpalette"
-        case "settings-tab-engine": "cpu"
-        case "settings-tab-connectors": "powerplug"
-        case "settings-tab-remote": "server.rack"
-        case "settings-tab-data": "archivebox"
+        case "general": "gearshape"
+        case "appearance": "paintpalette"
+        case "engine": "cpu"
+        case "connectors": "powerplug"
+        case "remote": "server.rack"
+        case "data": "archivebox"
         default: "gearshape"
         }
     }
@@ -216,8 +186,7 @@ struct ConsoleSettingsScreen: View {
                             VStack(alignment: .leading) { actions(page.actions) }
                         }
                     }
-                    let preferences = Set(page.accountPreferences.map(\.id))
-                    ForEach(page.rows.filter { !preferences.contains($0.id) }) { row in
+                    ForEach(page.rows) { row in
                         VStack(alignment: .leading, spacing: 9) {
                             Text(verbatim: row.title).font(.headline)
                             if !row.detail.isEmpty {

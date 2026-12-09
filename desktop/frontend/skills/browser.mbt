@@ -131,6 +131,61 @@ fn filter_control(
 }
 
 ///|
+pub(all) struct ToolbarTab {
+  section : BrowseSection
+  id : String
+  label : String
+  count : Int32?
+  selected : Bool
+}
+
+///|
+pub(all) struct Toolbar {
+  tabs : Array[ToolbarTab]
+  refresh : String
+  can_refresh : Bool
+}
+
+///|
+pub fn State::toolbar(
+  state : State,
+  input : Input,
+  locale : @i18n.Locale,
+) -> Toolbar {
+  let tabs : Array[ToolbarTab] = []
+  let total = input.installed.length()
+  let library_failed = state.notices.any(notice => {
+    notice is LibraryLoadFailed(_)
+  })
+  for
+    (section, id, label) in [
+      (BrowseSection::Discover, "discover", DiscoverLabel),
+      (InstalledSkills, "installed", InstalledLabel),
+    ] {
+    tabs.push({
+      section,
+      id,
+      label: ui(locale, label),
+      selected: section == state.section,
+      count: if section is InstalledSkills &&
+        input.available() &&
+        !state.installed_loading &&
+        !(library_failed && total == 0) {
+        Some(total)
+      } else {
+        None
+      },
+    })
+  }
+  let loading = state.catalog is Loading(library~) && library == input.library
+  {
+    tabs,
+    refresh: ui(locale, if loading { Refreshing } else { Refresh }),
+    can_refresh: !loading && input.available(),
+  }
+}
+
+///|
 fn list_page(
   locale~ : @i18n.Locale,
   state : State,
@@ -142,31 +197,25 @@ fn list_page(
   let discover = state.section is Discover
   let tabs : Array[@html.Html] = []
   let total = input.installed.length()
+  let toolbar_state = state.toolbar(input, locale)
   let library_failed = state.notices.any(notice => {
     notice is LibraryLoadFailed(_)
   })
-  for
-    (section, id, label) in [
-      (BrowseSection::Discover, "discover", DiscoverLabel),
-      (InstalledSkills, "installed", InstalledLabel),
-    ] {
+  for { section, id, label, selected, count, } in toolbar_state.tabs {
     tabs.push(
       @rui.tabs_trigger(
         value=id,
         id="skills-tab-" + id,
         controls="skills-results",
-        selected=section == state.section,
+        selected~,
         on_value_change=@cmd.Emit(_ => emit(Browse(section))),
         class="skills-tab",
         style=[
           "flex:none;padding:var(--space-3);background:transparent;border:0;font-size:var(--font-size-sm)",
         ],
         [
-          @html.span(ui(locale, label)),
-          if section is InstalledSkills &&
-            input.available() &&
-            !state.installed_loading &&
-            !(library_failed && total == 0) {
+          @html.span(label),
+          if count is Some(total) {
             @html.span(class="skills-tab-count", total.to_string())
           } else {
             @html.nothing
@@ -290,8 +339,6 @@ fn list_page(
     },
     @html.div(class="skills-grid", cards),
   ]
-  let catalog_loading = state.catalog is Loading(library~) &&
-    library == input.library
   let tab = if discover { "discover" } else { "installed" }
   @rui.tabs_root(
     class="skills-page",
@@ -305,9 +352,9 @@ fn list_page(
         @rui.button(
           variant=Ghost,
           class="skills-refresh",
-          disabled=catalog_loading || !input.available(),
+          disabled=!toolbar_state.can_refresh,
           on_click=emit(RefreshCatalog),
-          ui(locale, if catalog_loading { Refreshing } else { Refresh }),
+          toolbar_state.refresh,
         ),
       ]),
       toolbar,

@@ -540,6 +540,7 @@ fn main {
     .bind(value => (@js.Cast::into(value) : String?))
     .unwrap_or("")
   let android = user_agent.contains(" SeekMoonAndroid/")
+  let ios_shell = user_agent.contains(" SeekMoonIOS/") && ios_shell_available()
   let ios_history = user_agent.contains(" SeekMoonIOS/") &&
     ios_cloud_history_available()
   let ios_composer = user_agent.contains(" SeekMoonIOS/") &&
@@ -549,8 +550,9 @@ fn main {
   // The input device is independent of window width: a narrow desktop
   // window still supports accepting a prediction with Tab.
   let mobile = !desktop && (android || user_agent.contains("Mobi"))
-  @crash_page.install()
+  @crash_page.install(on_crash=() => if ios_shell { ios_shell_crashed() })
   let app = @rabbita.new(() => {
+    let ios_console = IOSConsole::new()
     // The root routes editor events; the composer created below owns its draft.
     let login_draft = Ref(if desktop { None } else { feedback_login_draft() })
     let composer_reply : Ref[@cmd.Emit[@composer.QuoteReply]] = Ref(
@@ -785,6 +787,9 @@ fn main {
             emit.map(msg => FileEditor(msg)),
           ),
         )
+        if ios_shell {
+          subs.push(ios_console.subscription(model, emit))
+        }
         if ios_history {
           subs.push(ios_cloud_history_subscription(model, emit))
         }
@@ -895,7 +900,10 @@ fn main {
       .switch_by(
         slot => {
           match slot {
-            None => @rabbita.Val::constant(@html.nothing)
+            None => {
+              ios_console.jump = None
+              @rabbita.Val::constant(@html.nothing)
+            }
             Some(slot) => {
               let input = if ios_composer && slot is CloudTranscriptSlot(_) {
                 let preview = Ref(None)
@@ -903,7 +911,15 @@ fn main {
               } else {
                 state.map(model => model.transcript_input())
               }
-              @transcript_component.component(input, transcript_actions(slot))
+              @transcript_component.component(
+                input,
+                transcript_actions(slot),
+                on_jump_ready?=if ios_shell {
+                  Some(command => ios_console.jump = Some((slot, command)))
+                } else {
+                  None
+                },
+              )
             }
           }
         },
@@ -939,7 +955,13 @@ fn main {
     )
     composer_reply.val = composer_quote
     composer_result.val = command_result
-    let sidebar_input = state.map(model => model.sidebar_component_input())
+    let sidebar_input = state.map(model => {
+      if ios_shell {
+        ios_console.sidebar_input(model)
+      } else {
+        model.sidebar_component_input()
+      }
+    })
     let sidebar_html = @sidebar.component(
       sidebar_input,
       SidebarDispatcher::{ emit, }.actions(),
@@ -1188,6 +1210,7 @@ fn main {
           shell_overlays,
           workspace_settings_html,
           native_sidebar~,
+          ios_shell~,
         )
       },
     )

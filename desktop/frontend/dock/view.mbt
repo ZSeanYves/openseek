@@ -281,5 +281,9 @@ pub fn tabs_bar(
       ),
     )
   }
-  @html.div(class="editor-tabsbar", children)
+  @html.div(
+    class="editor-tabsbar",
+    attrs=@html.Attrs::build().data_set("ios-anchor", "fileTabs"),
+    children,
+  )
 }

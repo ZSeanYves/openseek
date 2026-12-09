@@ -3,7 +3,7 @@
 // the application's stylesheet or reactive runtime has failed.
 
 ///|
-pub fn install() -> Unit {
+pub fn install(on_crash~ : () -> Unit = () => ()) -> Unit {
   let document = @dom.document()
   let style = document.create_element("style")
   style.set_attribute("id", "openseek-crash-page-style")
@@ -35,6 +35,7 @@ pub fn install() -> Unit {
       is Some(button) {
       button.add_event_listener("click", _ => @dom.window().reload_url())
     }
+    on_crash()
   }
   let window = @dom.window().to_event_target()
   window.add_event_listener("error", event => {

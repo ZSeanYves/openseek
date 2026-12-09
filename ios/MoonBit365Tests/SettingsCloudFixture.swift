@@ -36,6 +36,11 @@ enum SettingsCloudFixture {
                 if (request.method === 'PATCH') allowContentImprovement = (await request.json()).allow_content_improvement;
                 return Response.json({allow_content_improvement:allowContentImprovement});
             }
+            if (path === '/v2/devices') return Response.json({devices:[{id:'test', name:'Test Mac', online:false}, {id:'lab', name:'Lab Mac', online:true}]});
+            if (path === '/v1/skills/catalog') return Response.json({skills:[]});
+            if (path === '/v1/me/skills') return Response.json({skills:[{id:'test-skill', name:'My skill',
+                description:'A local test', source:'test/sample@1.0.0', enabled:true, builtin:true}]});
+            if (path === '/v1/me/skills/test-skill/content') return Response.json({content:'# My skill'});
             if (path === '/v1/sessions') return Response.json({sessions});
             if (path.startsWith('/v1/me/connectors/')) {
                 const op = path.split('/').pop();
@@ -59,18 +64,24 @@ enum SettingsCloudFixture {
         """, injectionTime: .atDocumentStart, forMainFrameOnly: true)
 }
 
-@MainActor final class MCPLinkProbe: NSObject, WKNavigationDelegate {
-    private let received: XCTestExpectation
-    private(set) var url: URL?
-    private(set) var activation: WKNavigationType?
-
-    init(_ received: XCTestExpectation) { self.received = received }
-
-    func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction,
-                 decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
-        url = action.request.url
-        activation = action.navigationType
-        decisionHandler(.cancel)
-        received.fulfill()
-    }
+/// A minimal routed page for WebKit geometry and navigation lifecycle tests.
+enum ShellFixture {
+    static let script = """
+        <script>
+        const route = {ready:true, chat:true, compact:true, menu:true, editor:true, login:false, fileOpen:false, jumpLabel:"Jump to latest", inline:false};
+        const catalog = {tools:[], remote:{devices:[], projects:[], loading:false, error:null},
+            canCreate:false, canImport:false, canRetry:false, inWorkspace:false, notice:'', account:'fixture', avatar:null};
+        window.fixtureRoute = (change = {}) => {
+            Object.assign(route, change);
+            consoleShellV1.present(JSON.stringify(catalog), JSON.stringify({account:'fixture', route, panel:null,
+                header:[{id:'export',title:'Export'},{id:'files',title:'Files'}], refreshGeneration:0, refreshing:false}),
+                (group, id) => {
+                    if (group === 'header' && id === 'export') document.querySelector('dialog').showModal();
+                    else if (group === 'transcript' && id === 'latest') document.querySelector('[data-ios-anchor=jump]').remove();
+                    else return false;
+                    return true;
+                });
+        };
+        </script>
+        """
 }

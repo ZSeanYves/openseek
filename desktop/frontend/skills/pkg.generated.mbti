@@ -132,6 +132,7 @@ pub fn State::handle(Self, @cmd.Emit[Msg], Msg, Input) -> (@cmd.Cmd, Self, Outco
 pub fn State::opening(Self, @cmd.Emit[Msg], Input) -> (@cmd.Cmd, Self)
 pub fn State::selection(Self) -> LibrarySelection?
 pub fn State::sync_library(Self, @cmd.Emit[Msg], Input) -> (@cmd.Cmd, Self)
+pub fn State::toolbar(Self, Input, @i18n.Locale) -> Toolbar
 pub fn State::with_builtin_errors(Self, Library, Array[@protocol.BuiltinSkillError]) -> Self
 pub fn State::with_installed(Self, Library, Array[InstalledItem]) -> Self
 pub fn State::with_library_error(Self, String) -> Self
@@ -142,6 +143,20 @@ pub enum StatusFilter {
   EnabledSkills
   DisabledSkills
   WithUpdates
+}
+
+pub(all) struct Toolbar {
+  tabs : Array[ToolbarTab]
+  refresh : String
+  can_refresh : Bool
+}
+
+pub(all) struct ToolbarTab {
+  section : BrowseSection
+  id : String
+  label : String
+  count : Int32?
+  selected : Bool
 }
 
 // Type aliases

@@ -6,6 +6,8 @@ import WebKit
     private weak var web: WKWebView?
     private var menuButton: UIButton?
     private var menuBounds: CGRect?
+    private var headerCommands: [[String: String]] = []
+    private var headerToken: String?
     private var hostedGlass: ConsoleHostedGlass?
     private var pageCanvas: UIColor?
     private var underPage: UIColor?
@@ -52,14 +54,14 @@ import WebKit
                   "hostedGlass": hostedGlass != nil]) else { return }
         let script = "((mobile) => {\n" + surfaces + "\n" + source + "\n})(" + String(decoding: options, as: UTF8.self) + ");"
         let scripts = web.configuration.userContentController
-        scripts.add(self, contentWorld: .defaultClient, name: "consoleNavigation")
+        scripts.add(self, contentWorld: .page, name: "consoleShellV1")
         scripts.add(self, contentWorld: .page, name: "consoleCloudHistoryV1")
         if parent.composer.web === web {
             scripts.add(self, contentWorld: .page, name: "consoleComposerV1")
             scripts.addUserScript(WKUserScript(source: composer, injectionTime: .atDocumentStart, forMainFrameOnly: true, in: .page))
         }
         scripts.addScriptMessageHandler(self, contentWorld: .page, name: "consoleHistoryCache")
-        scripts.addUserScript(WKUserScript(source: script, injectionTime: .atDocumentEnd, forMainFrameOnly: true, in: .defaultClient))
+        scripts.addUserScript(WKUserScript(source: script, injectionTime: .atDocumentStart, forMainFrameOnly: true, in: .page))
     }
 
     func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
@@ -147,16 +149,19 @@ import WebKit
               let json = try? JSONSerialization.data(withJSONObject: data),
               let catalog = try? JSONDecoder().decode(ConsoleCatalog.self, from: json) else {
             resetCatalog(dismissDrawer: !acting)
-            if event == "open" { perform("webSidebar", nil) }
+            if event == "open", let data = body["data"] as? [String: Any], let token = data["token"] as? String {
+                perform(.web("webSidebar", nil, token))
+            }
             return
         }
-        if let model { model.catalog = catalog }
+        if let model, model.catalog.token == catalog.token { model.catalog = catalog }
         else {
+            if !acting { drawer?.settle(open: false, animated: false) }
             model = NavigationModel(catalog, cloudChats: cloudChats, openCloudChat: { [weak self] id in
                 self?.perform(.cloudChat(id))
-            }) { [weak web = self.web] in
-                _ = try? await web?.callAsyncJavaScript("return await window.consoleRefreshWorkspaces?.()",
-                    arguments: [:], in: nil, contentWorld: .defaultClient)
+            }) { [weak web = self.web, token = catalog.token] in
+                _ = try? await web?.callAsyncJavaScript("return await window.consoleShellV1?.refresh(token)",
+                    arguments: ["token": token], in: nil, contentWorld: .page)
             }
         }
         if event == "open" {
@@ -165,10 +170,15 @@ import WebKit
         }
         edge.isEnabled = body["canSwipe"] as? Bool == true
         if let menuButton {
-            let commands = body["commands"] as? [String] ?? []
-            if commands != (menuButton.menu?.children.map(\.title) ?? []) {
-                let actions = commands.map { title in
-                    UIAction(title: title) { [weak self] _ in self?.perform("header", title) }
+            let commands = body["commands"] as? [[String: String]] ?? []
+            if commands != headerCommands || headerToken != catalog.token {
+                headerCommands = commands
+                headerToken = catalog.token
+                let actions = commands.compactMap { item -> UIAction? in
+                    guard let id = item["id"], let title = item["title"] else { return nil }
+                    return UIAction(title: title) { [weak self, token = catalog.token] _ in
+                        self?.perform(.web("header", id, token))
+                    }
                 }
                 menuButton.menu = actions.isEmpty ? nil : UIMenu(children: actions)
                 menuButton.accessibilityHint = actions.isEmpty ? nil : String(localized: "Touch and hold for conversation actions.")
@@ -229,8 +239,8 @@ import WebKit
 
     func updateTransferKeyboard(moving: Bool, visible: Bool) {
         guard hostedGlass != nil, let web, Console.isPage(web.url) else { return }
-        web.callAsyncJavaScript("window.consoleTransferKeyboard?.(moving, visible)",
-            arguments: ["moving": moving, "visible": visible], in: nil, in: .defaultClient, completionHandler: nil)
+        web.callAsyncJavaScript("window.consoleShellV1?.transferKeyboard(moving, visible)",
+            arguments: ["moving": moving, "visible": visible], in: nil, in: .page, completionHandler: nil)
     }
 
     private func showSkillsBar(_ page: ConsoleSkillsBar.Page?) {
@@ -244,8 +254,8 @@ import WebKit
             return
         }
         let bar = ConsoleSkillsBar(page: page) { [weak self] id in
-            self?.web?.callAsyncJavaScript("return window.consoleSkillsAction?.(id)", arguments: ["id": id],
-                in: nil, in: .defaultClient, completionHandler: nil)
+            self?.web?.callAsyncJavaScript("return window.consoleShellV1?.perform(token, 'skills', id)", arguments: ["id": id, "token": page.token],
+                in: nil, in: .page, completionHandler: nil)
         }
         if let skillsBar {
             skillsBar.rootView = bar
@@ -275,15 +285,8 @@ import WebKit
             return
         }
         let screen = ConsoleSettingsScreen(page: page, overview: { [weak self] in
-            self?.web?.callAsyncJavaScript("window.consoleSettingsOverview?.()", arguments: [:],
-                in: nil, in: .defaultClient, completionHandler: nil)
-        }, perform: { [weak self] id in
-            self?.web?.callAsyncJavaScript("return window.consoleSettingsAction?.(id)", arguments: ["id": id],
-                in: nil, in: .defaultClient, completionHandler: nil)
-        }) { [weak self] id, value in
-            self?.web?.callAsyncJavaScript("return window.consoleArchiveFilter?.(id, value)", arguments: ["id": id, "value": value],
-                in: nil, in: .defaultClient, completionHandler: nil)
-        }
+            self?.settingsAction("overview", page: page)
+        }, perform: { [weak self] id in self?.settingsAction(id, page: page) })
         if let settings {
             settings.rootView = screen
         } else {
@@ -301,6 +304,18 @@ import WebKit
         settings?.view.accessibilityViewIsModal = !page.showsWebContent
         parent.conversationView.accessibilityElementsHidden = !page.showsWebContent || drawer != nil || welcome != nil
         settings?.overrideUserInterfaceStyle = page.theme == "dark" ? .dark : page.theme == "light" ? .light : .unspecified
+    }
+
+    private func settingsAction(_ id: String, page: ConsoleSettings) {
+        guard let web else { return }
+        let link = page.rows.lazy.flatMap(\.controls).first { $0.id == id && $0.kind == "link" }?.url
+        web.callAsyncJavaScript("return window.consoleShellV1?.perform(token, 'panel', id)",
+            arguments: ["token": page.token, "id": id], in: nil, in: .page) { [weak parent] result in
+            if case .success(let handled) = result, handled as? Bool == true, let link,
+               ["https", "http"].contains(link.scheme?.lowercased()), link.host != nil {
+                parent?.openExternalURL(link)
+            }
+        }
     }
 
     func reset() {
@@ -321,7 +336,7 @@ import WebKit
         guard let web, Console.isPage(web.url) else { return }
         let opaque = UIAccessibility.isReduceTransparencyEnabled || web.traitCollection.accessibilityContrast == .high
         web.callAsyncJavaScript("document.documentElement.toggleAttribute('data-ios-opaque', opaque)",
-            arguments: ["opaque": opaque], in: nil, in: .defaultClient,
+            arguments: ["opaque": opaque], in: nil, in: .page,
             completionHandler: nil)
     }
 
@@ -398,8 +413,8 @@ import WebKit
         guard let parent, let web, let model, parent.presentedViewController == nil,
               drawer == nil, welcome == nil else { return nil }
         parent.view.endEditing(true)
-        let host = SidebarDrawer(model: model, conversation: parent.conversationView, perform: { [weak self] action, id in
-            self?.perform(action, id)
+        let host = SidebarDrawer(model: model, conversation: parent.conversationView, perform: { [weak self, token = model.catalog.token] action, id in
+            self?.perform(.web(action, id, token))
         }) { [weak self] in
             guard let self, let drawer else { return }
             drawer.willMove(toParent: nil)
@@ -425,10 +440,8 @@ import WebKit
 
     private enum DrawerAction {
         case cloudChat(ConsoleCloudChat.ID)
-        case web(String, String?)
+        case web(String, String?, String)
     }
-
-    private func perform(_ action: String, _ id: String?) { perform(.web(action, id)) }
 
     private func perform(_ action: DrawerAction) {
         guard !acting, let web, Console.isPage(web.url) else { return }
@@ -436,18 +449,15 @@ import WebKit
         let source = drawer
         let command: String
         var arguments: [String: Any]
-        let world: WKContentWorld
         let closesDrawer: Bool
         switch action {
         case let .cloudChat(id):
             command = "window.consoleCloudHistoryV1?.open(account, session)"
             arguments = ["account": id.account, "session": id.session]
-            world = .page
             closesDrawer = source != nil
-        case let .web(name, id):
-            command = "window.consoleNavigationAction?.(action, id)"
-            arguments = ["action": name, "id": id ?? ""]
-            world = .defaultClient
+        case let .web(name, id, token):
+            command = "window.consoleShellV1?.perform(token, action, id)"
+            arguments = ["action": name, "id": id ?? "", "token": token]
             closesDrawer = source != nil && name != "more" && name != "retry"
         }
         arguments["closesDrawer"] = closesDrawer
@@ -462,7 +472,7 @@ import WebKit
                 }
                 return handled;
                 """,
-                arguments: arguments, in: nil, contentWorld: world)
+                arguments: arguments, in: nil, contentWorld: .page)
             guard source === drawer else { return }
             if result as? Bool == true {
                 if closesDrawer { source?.settle(open: false) }

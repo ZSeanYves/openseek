@@ -14,7 +14,7 @@ import WebKit
         }
         let theme: String
         let file, jump: Box?
-        let label: String?
+        let label, owner: String?
         let transfer: Transfer?
     }
 
@@ -66,9 +66,10 @@ import WebKit
         jump.configuration = config
         jump.accessibilityIdentifier = "conversation.jumpLatest"
         jump.isHidden = true
-        jump.addAction(UIAction { [weak web] _ in
-            web?.callAsyncJavaScript("return window.consoleJumpLatest?.()", arguments: [:],
-                                    in: nil, in: .defaultClient, completionHandler: nil)
+        jump.addAction(UIAction { [weak self] _ in
+            guard let self, let owner = placement?.owner else { return }
+            self.web?.callAsyncJavaScript("return window.consoleShellV1?.jumpLatest(owner)", arguments: ["owner": owner],
+                                    in: nil, in: .page, completionHandler: nil)
         }, for: .primaryActionTriggered)
         container.addSubview(jump)
     }
@@ -104,9 +105,9 @@ import WebKit
                 if let captured = openingBackdrop, captured.token == token {
                     backdrop.image = captured.image
                 }
-                web?.callAsyncJavaScript("return window.consoleGlassPrepared?.(token, available)",
+                web?.callAsyncJavaScript("return window.consoleShellV1?.glassPrepared(token, available)",
                     arguments: ["token": token, "available": backdrop.image != nil],
-                    in: nil, in: .defaultClient, completionHandler: nil)
+                    in: nil, in: .page, completionHandler: nil)
             }
             transfer.isHidden = backdrop.image == nil
         }

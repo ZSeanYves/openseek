@@ -163,7 +163,9 @@ pub fn Model::view(
     ),
     on_close=_ => emit(Close),
     on_cancel=emit(Close),
-    attrs=@html.Attrs::build().aria_labelledby("session-import-title"),
+    attrs=@html.Attrs::build()
+      .aria_labelledby("session-import-title")
+      .data_set("ios-anchor", "transfer"),
     children,
   )
 }

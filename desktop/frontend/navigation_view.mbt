@@ -1,5 +1,18 @@
 ///|
-fn navigation_notice(dispatch : @cmd.Emit[Msg], model : Model) -> @html.Html? {
+priv struct NavigationNotice {
+  message : String
+  loading : Bool
+  unavailable : Bool
+  retry : Bool
+}
+
+///|
+fn Model::route_notice(model : Model) -> NavigationNotice? {
+  if model.is_console_gated() &&
+    !model.cloud_selected() &&
+    !(model.navigation.phase is Invalid) {
+    return None
+  }
   let cloud = model.navigation.location.map_or(false, location => {
     location.target.is_cloud()
   })
@@ -13,20 +26,29 @@ fn navigation_notice(dispatch : @cmd.Emit[Msg], model : Model) -> @html.Html? {
     Invalid => shell_text(model.locale, NavigationInvalid)
     Failed(message) => message
   }
-  let attrs = @html.Attrs::build().aria_busy(
-    (model.navigation.phase is (Waiting | PreparingNew)).to_string(),
-  )
+  Some({
+    message,
+    loading: model.navigation.phase is (Waiting | PreparingNew),
+    unavailable: model.navigation.phase is (Missing | Invalid),
+    retry: !cloud && model.navigation.phase is (Failed(_) | Missing),
+  })
+}
+
+///|
+fn navigation_notice(dispatch : @cmd.Emit[Msg], model : Model) -> @html.Html? {
+  guard model.route_notice() is Some(notice) else { return None }
+  let attrs = @html.Attrs::build().aria_busy(notice.loading.to_string())
   Some(
     @html.section(
       class="navigation-notice management-page",
-      attrs=if model.navigation.phase is (Missing | Invalid) {
+      attrs=if notice.unavailable {
         attrs.data_set("route-unavailable", "")
       } else {
         attrs
       },
       [
-        @html.p(message),
-        if !cloud && model.navigation.phase is (Failed(_) | Missing) {
+        @html.p(notice.message),
+        if notice.retry {
           @rui.button(
             variant=Ghost,
             on_click=dispatch(Navigation(Retry)),

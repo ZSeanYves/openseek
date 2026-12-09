@@ -1,8 +1,7 @@
 import {
-  "moonbit-community/rui",
   "openseek_desktop/frontend/cloud_client",
   "moonbitlang/core/json",
-  "openseek_desktop/frontend/ui",
+  "openseek_desktop/frontend/settings/form" @settings_form,
   "moonbit-community/rabbita/cmd",
   "moonbit-community/rabbita/html",
   "moonbitlang/core/immut/vector",

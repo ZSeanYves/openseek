@@ -29,17 +29,17 @@ import XCTest
             .jump-latest {position:absolute;left:45%;bottom:15%} .editor-tabsbar,.codex-topbar {height:46px}
             .editor {display:none} .panel-open .editor {display:block;position:absolute;inset:0}
             dialog {width:70%;padding:22px} input {max-width:90%}
-            </style></head><body><div id="app" class="app sidebar-collapsed"><button class="sidebar-toggle">Menu</button>
+            </style></head><body><div id="app" data-ios-anchor="shell" class="app sidebar-collapsed"><button data-ios-anchor="menu" data-ios-navigation class="sidebar-toggle">Menu</button>
             <aside><div class="sidebar-group-content" id="section:cloud.chats:fixture"></div></aside>
-            <div class="content"><main><div class="topbar codex-topbar"><h1>Hello</h1><span>Connected</span></div>
+            <div data-ios-anchor="content" class="content"><main><div class="topbar codex-topbar"><h1>Hello</h1><span>Connected</span></div>
             <div id="transcript" class="transcript">
-            <button class="jump-latest" title="Jump to latest" onclick="this.remove()">↓</button></div></main>
-            <section class="editor"><div class="editor-tabsbar"><button onclick="this.textContent='Opened'">Files</button></div></section>
-            </div><dialog id="session-import-dialog"><h2>Import conversation</h2><div class="session-import-actions">
+            <button data-ios-anchor="jump" class="jump-latest" title="Jump to latest">↓</button></div></main>
+            <section class="editor"><div data-ios-anchor="fileTabs" class="editor-tabsbar"><button onclick="this.textContent='Opened'">Files</button></div></section>
+            </div><dialog data-ios-anchor="transfer" id="session-import-dialog"><h2>Import conversation</h2><div class="session-import-actions">
             <input style="font-size:var(--rui-control-font-size,1rem)" placeholder="Share link">
             <button onclick="this.closest('dialog').close()">Done</button></div></dialog>
-            <dialog id="conversation-export-dialog"><button onclick="this.closest('dialog').close()">Export</button></dialog>
-            </div></body></html>
+            <dialog data-ios-anchor="transfer" id="conversation-export-dialog"><button onclick="this.closest('dialog').close()">Export</button></dialog>
+            </div>\(ShellFixture.script)<script>fixtureRoute()</script></body></html>
             """, at: Console.origin.appending(path: "device/test/codex/thread/hello"))
         func waitFor(_ expression: String, file: StaticString = #filePath, line: UInt = #line) async throws {
             let until = ContinuousClock.now + .seconds(6)
@@ -68,7 +68,7 @@ import XCTest
         let reduced = UIAccessibility.isReduceTransparencyEnabled || window.traitCollection.accessibilityContrast == .high
         native.sendActions(for: .primaryActionTriggered)
         try await waitFor("!document.querySelector('.jump-latest')")
-        _ = try await web.evaluateJavaScript("document.querySelector('.content').classList.add('panel-open')")
+        _ = try await web.evaluateJavaScript("document.querySelector('.content').classList.add('panel-open'); fixtureRoute({fileOpen:true, compact:false})")
         if !reduced {
             try await waitFor("document.documentElement.hasAttribute('data-ios-file-glass')")
             let toolbar = try XCTUnwrap(shell.subviews.compactMap { $0 as? UIVisualEffectView }.first { $0.accessibilityIdentifier == "files.toolbar.glass" })
@@ -102,7 +102,7 @@ import XCTest
                 requestAnimationFrame(sampleForm);
             }
             document.querySelector('.editor-tabsbar button').click();
-            document.querySelector('.content').classList.remove('panel-open');
+            document.querySelector('.content').classList.remove('panel-open'); fixtureRoute({fileOpen:false, compact:true});
             form.showModal();
             sampleForm();
             """)

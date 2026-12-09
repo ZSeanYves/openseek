@@ -17,16 +17,16 @@ fn text(
 }
 
 ///|
-pub fn view(
+pub fn settings_form(
   emit : @cmd.Emit[Msg],
   state : State,
   locale : @i18n.Locale,
   cloud~ : Bool = false,
-) -> @html.Html {
+) -> @settings_form.Section {
   let busy = !(state.operation is Idle)
-  let rows : Map[String, @html.Html] = Map([])
+  let rows : Map[String, @settings_form.Row] = Map([])
   if state.error is Some(error) {
-    rows["error"] = @ui.form_row(
+    rows["error"] = @settings_form.row(
       text(
         locale,
         en="Authorization failed",
@@ -35,12 +35,12 @@ pub fn view(
         tw="授權失敗",
         ja="認証に失敗しました",
       ),
-      [@html.span(class="form-row-status danger", error)],
+      [Status(error, Error)],
       stack=true,
     )
   }
   if state.operation is Loading {
-    rows["loading"] = @ui.form_row(
+    rows["loading"] = @settings_form.row(
       text(
         locale,
         en="Loading…",
@@ -53,7 +53,7 @@ pub fn view(
     )
   }
   if state.is_empty() {
-    rows["empty"] = @ui.form_row(
+    rows["empty"] = @settings_form.row(
       text(
         locale,
         en="No MCP servers found in installed skills.",
@@ -66,19 +66,14 @@ pub fn view(
     )
   }
   for row in state.rows {
-    let controls : Array[@html.Html] = []
+    let controls : Array[@settings_form.Control] = []
     if row.error is Some(error) {
-      controls.push(@html.span(class="form-row-status danger", error))
+      controls.push(Status(error, Error))
     }
     if row.auth == "oauth" {
       if row.error is None {
         controls.push(
-          @html.span(
-            class=if row.connected {
-              "form-row-status success"
-            } else {
-              "form-row-status"
-            },
+          Status(
             if row.connected && cloud {
               text(
                 locale,
@@ -107,12 +102,17 @@ pub fn view(
                 ja="未認証",
               )
             },
+            if row.connected {
+              Success
+            } else {
+              Neutral
+            },
           ),
         )
       }
       controls.push(
-        @rui.button(
-          variant=Secondary,
+        @settings_form.button(
+          "connect",
           disabled=busy,
           on_click=emit(Connect(row.id)),
           if row.connected || row.error is Some(_) {
@@ -138,8 +138,8 @@ pub fn view(
       )
       if row.connected || row.error is Some(_) {
         controls.push(
-          @rui.button(
-            variant=Secondary,
+          @settings_form.button(
+            "disconnect",
             disabled=busy,
             on_click=emit(Disconnect(row.id)),
             text(
@@ -155,8 +155,7 @@ pub fn view(
       }
     } else if row.error is None {
       controls.push(
-        @html.span(
-          class="form-row-status",
+        Status(
           if row.auth == "helper" {
             text(
               locale,
@@ -176,10 +175,11 @@ pub fn view(
               ja="ログイン不要",
             )
           },
+          Neutral,
         ),
       )
     }
-    rows["server:" + row.id] = @ui.form_row(
+    rows["server:" + row.id] = @settings_form.row(
       row.name,
       controls,
       desc=text(
@@ -194,7 +194,7 @@ pub fn view(
     )
     match state.operation {
       Starting(id) if id == row.id =>
-        rows["authorization:" + id] = @ui.form_row(
+        rows["authorization:" + id] = @settings_form.row(
           text(
             locale,
             en="Starting authorization…",
@@ -206,7 +206,7 @@ pub fn view(
           [],
         )
       Changing(id) if id == row.id =>
-        rows["authorization:" + id] = @ui.form_row(
+        rows["authorization:" + id] = @settings_form.row(
           text(
             locale,
             en="Updating…",
@@ -218,7 +218,7 @@ pub fn view(
           [],
         )
       Waiting(id, authorization) if id == row.id =>
-        rows["authorization:" + id] = @ui.form_row(
+        rows["authorization:" + id] = @settings_form.row(
           text(
             locale,
             en="Complete authorization",
@@ -228,16 +228,12 @@ pub fn view(
             ja="認証を完了",
           ),
           [
-            if authorization.code is Some(code) {
-              @html.code(class="form-row-status", code)
-            } else {
-              @html.nothing
-            },
-            @ui.button_link(
-              href=authorization.url,
-              target=Blank,
-              rel="noopener noreferrer",
-              text(
+            ..authorization.code.map_or([], code => {
+              [@settings_form.Status(code, Code)]
+            }),
+            Link(
+              url=authorization.url,
+              label=text(
                 locale,
                 en="Open authorization page",
                 es="Abrir página de autorización",
@@ -246,8 +242,8 @@ pub fn view(
                 ja="認証ページを開く",
               ),
             ),
-            @rui.button(
-              variant=Secondary,
+            @settings_form.button(
+              "cancel",
               on_click=emit(Cancel),
               text(
                 locale,
@@ -283,19 +279,38 @@ pub fn view(
       _ => ()
     }
   }
-  @ui.form_section(if cloud { "Cloud MCP" } else { "MCP" }, rows, actions=[
-    @rui.button(
-      variant=Secondary,
-      disabled=busy,
-      on_click=emit(Refresh),
-      text(
-        locale,
-        en="Refresh",
-        es="Actualizar",
-        zh="刷新",
-        tw="重新整理",
-        ja="更新",
+  {
+    title: if cloud {
+      "Cloud MCP"
+    } else {
+      "MCP"
+    },
+    rows,
+    alerts: [],
+    actions: [
+      @settings_form.button(
+        "refresh",
+        disabled=busy,
+        on_click=emit(Refresh),
+        text(
+          locale,
+          en="Refresh",
+          es="Actualizar",
+          zh="刷新",
+          tw="重新整理",
+          ja="更新",
+        ),
       ),
-    ),
-  ])
+    ],
+  }
+}
+
+///|
+pub fn view(
+  emit : @cmd.Emit[Msg],
+  state : State,
+  locale : @i18n.Locale,
+  cloud~ : Bool = false,
+) -> @html.Html {
+  settings_form(emit, state, locale, cloud~).render()
 }

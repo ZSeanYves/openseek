@@ -1,0 +1,48 @@
+// Generated using `moon info`, DON'T EDIT IT
+package "openseek_desktop/frontend/settings/form"
+
+import {
+  "moonbit-community/rabbita/cmd",
+  "moonbit-community/rabbita/html",
+}
+
+// Values
+pub fn button(String, String, on_click~ : @cmd.Cmd, disabled? : Bool, danger? : Bool) -> Control
+
+pub fn row(String, Array[Control], desc? : String, stack? : Bool) -> Row
+
+// Errors
+
+// Types and methods
+pub(all) enum Control {
+  Button(id~ : String, label~ : String, command~ : @cmd.Cmd, disabled~ : Bool, danger~ : Bool)
+  Link(url~ : String, label~ : String)
+  Status(String, Tone)
+  Value(String, success~ : Bool)
+}
+
+pub(all) struct Row {
+  title : String
+  controls : Array[Control]
+  detail : String?
+  stack : Bool
+}
+
+pub(all) struct Section {
+  title : String
+  rows : Map[String, Row]
+  actions : Array[Control]
+  alerts : Array[String]
+}
+pub fn Section::render(Self) -> @html.Html
+
+pub(all) enum Tone {
+  Neutral
+  Success
+  Error
+  Code
+}
+
+// Type aliases
+
+// Traits

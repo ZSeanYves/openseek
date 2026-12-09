@@ -160,7 +160,7 @@ struct RemoteWorkspaces: View {
                 .background(chat.current ? Color(uiColor: .secondarySystemFill) : .clear, in: RoundedRectangle(cornerRadius: 10))
                 .contentShape(Rectangle())
         }
-        .buttonStyle(.plain).accessibilityAddTraits(chat.current ? .isSelected : [])
+        .buttonStyle(.plain).disabled(!chat.enabled).accessibilityAddTraits(chat.current ? .isSelected : [])
         .accessibilityIdentifier("workspaces.chat")
     }
 

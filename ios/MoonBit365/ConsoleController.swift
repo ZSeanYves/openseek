@@ -8,6 +8,7 @@ import WebKit
     let conversationView = UIView()
     private var canvasObservation: NSKeyValueObservation?
     let composer = ConsoleComposer()
+    var openExternalURL: (URL) -> Void = { UIApplication.shared.open($0) }
     private var pageCanvas: UIColor?
     var hostedGlassCanvas: UIColor? {
         didSet { if hostedGlassCanvas != oldValue { paintCanvas() } }
@@ -437,7 +438,7 @@ import WebKit
         if action.targetFrame != nil && Console.owns(url) { decisionHandler(.allow); return }
         decisionHandler(.cancel)
         if action.navigationType == .linkActivated && ["https", "http", "mailto"].contains(url.scheme?.lowercased()), Console.isPage(web.url) {
-            if Console.isPage(url) { loadPage(url) } else { UIApplication.shared.open(url) }
+            if Console.isPage(url) { loadPage(url) } else { openExternalURL(url) }
         }
     }
 

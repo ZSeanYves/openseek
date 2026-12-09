@@ -16,6 +16,7 @@ import {
   "openseek_desktop/frontend/navigation/browser" @navigation_browser,
   "moonbit-community/rabbita/nav",
   "openseek_desktop/frontend/ui",
+  "openseek_desktop/frontend/settings/form" @settings_form,
   "openseek_desktop/frontend/archived_chats",
   "moonbitlang/editor/base/browser" @base_browser,
   "moonbitlang/async/http",

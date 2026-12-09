@@ -77,7 +77,9 @@ fn settings_dialog_view(
         class="dialog-surface dialog-size-large dialog-scroll-layout",
         close_label=shell_text(locale, DismissLabel),
         on_close=_ => emit(CloseSettings),
-        attrs=@html.Attrs::build().aria_labelledby("settings-dialog-title"),
+        attrs=@html.Attrs::build()
+          .aria_labelledby("settings-dialog-title")
+          .data_set("ios-anchor", "settings"),
         on_cancel=emit(
           if deleting {
             CancelDeleteSession
@@ -126,7 +128,9 @@ fn skills_dialog_views(
       close_label=shell_text(locale, DismissLabel),
       on_close=_ => emit(CloseSkills),
       on_cancel=emit(CloseSkills),
-      attrs=@html.Attrs::build().aria_labelledby("skills-dialog-title"),
+      attrs=@html.Attrs::build()
+        .aria_labelledby("skills-dialog-title")
+        .data_set("ios-anchor", "skills"),
       [
         @rui.dialog_header([
           @rui.dialog_title(

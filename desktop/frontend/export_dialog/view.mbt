@@ -220,6 +220,7 @@ pub fn Model::view(
     on_close=_ => emit(Close),
     on_cancel=emit(Close),
     attrs=@html.Attrs::build()
+      .data_set("ios-anchor", "transfer")
       .aria_labelledby(self.id_prefix + "-title")
       .aria_describedby(self.id_prefix + "-description"),
     children,

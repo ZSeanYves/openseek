@@ -14,6 +14,93 @@ fn DeviceMeta::connection_label(
 }
 
 ///|
+fn device_settings_form(
+  dispatch : @cmd.Emit[Msg],
+  locale : @i18n.Locale,
+  console : ConsoleState,
+  relay : Bool,
+  bridges : Map[@interop.ChannelId, BridgeState],
+) -> @settings_form.Section {
+  let rows : Map[String, @settings_form.Row] = Map([])
+  let alerts : Array[String] = []
+  for meta in console.roster {
+    let bridge = bridges.get(@interop.ChannelId::of_device(meta.id))
+    rows[meta.id] = @settings_form.row(
+      meta.name,
+      [
+        Value(
+          meta.connection_label(locale, bridge),
+          success=bridge is Some(Connected),
+        ),
+        ..if relay {
+          [
+            @settings_form.button(
+              "remove",
+              danger=true,
+              disabled=console.device_removal is Removing(_),
+              on_click=dispatch(Console(RemoveDevice(meta.id))),
+              @settings.text(
+                locale,
+                if console.device_removal is Removing(id) && id == meta.id {
+                  RemovingDevice
+                } else {
+                  RemoveDevice
+                },
+              ),
+            ),
+          ]
+        } else {
+          []
+        },
+      ],
+    )
+  }
+  if rows.is_empty() {
+    rows["empty"] = @settings_form.row(
+      @settings.text(
+        locale,
+        if console.roster_sync.loading() {
+          LoadingDevices
+        } else {
+          NoDevices
+        },
+      ),
+      [],
+    )
+  }
+  if console.device_removal is Failed(failure) {
+    alerts.push(failure.text(locale))
+  }
+  if console.roster_sync is RosterFailed(failure) {
+    alerts.push(failure.text(locale))
+  }
+  {
+    title: @settings.text(locale, Devices),
+    rows,
+    alerts,
+    actions: [
+      ..if relay {
+        [
+          @settings_form.button(
+            "add",
+            on_click=dispatch(OpenAddDevice),
+            @sidebar_messages.text(locale, AddDevice),
+          ),
+        ]
+      } else {
+        []
+      },
+      @settings_form.button(
+        "refresh",
+        disabled=console.busy || console.roster_sync.loading(),
+        on_click=dispatch(Console(RefreshClicked)),
+        @sidebar_messages.text(locale, Refresh),
+      ),
+    ],
+  }
+}
+
+///|
 fn settings_devices(
   dispatch : @cmd.Emit[Msg],
   locale : @i18n.Locale,
@@ -21,90 +108,7 @@ fn settings_devices(
   relay : Bool,
   bridges : Map[@interop.ChannelId, BridgeState],
 ) -> @html.Html {
-  let rows : Array[@html.Html] = []
-  for meta in console.roster {
-    let bridge = bridges.get(@interop.ChannelId::of_device(meta.id))
-    rows.push(
-      @ui.form_row(meta.name, [
-        @html.span(
-          class=if bridge is Some(Connected) {
-            "form-row-status success"
-          } else {
-            "form-row-status"
-          },
-          attrs=@html.Attrs::build().role("status"),
-          meta.connection_label(locale, bridge),
-        ),
-        if relay {
-          @rui.button(
-            variant=Destructive,
-            disabled=console.device_removal is Removing(_),
-            on_click=dispatch(Console(RemoveDevice(meta.id))),
-            @settings.text(
-              locale,
-              if console.device_removal is Removing(id) && id == meta.id {
-                RemovingDevice
-              } else {
-                RemoveDevice
-              },
-            ),
-          )
-        } else {
-          @html.nothing
-        },
-      ]),
-    )
-  }
-  if rows.is_empty() {
-    rows.push(
-      @ui.form_row(
-        @settings.text(
-          locale,
-          if console.roster_sync.loading() {
-            LoadingDevices
-          } else {
-            NoDevices
-          },
-        ),
-        [],
-      ),
-    )
-  }
-  if console.device_removal is Failed(failure) {
-    rows.push(
-      @html.pre(
-        class="ssh-error ssh-settings-error",
-        attrs=@html.Attrs::build().role("alert"),
-        failure.text(locale),
-      ),
-    )
-  }
-  if console.roster_sync is RosterFailed(failure) {
-    rows.push(
-      @html.pre(
-        class="ssh-error ssh-settings-error",
-        attrs=@html.Attrs::build().role("alert"),
-        failure.text(locale),
-      ),
-    )
-  }
-  @ui.form_section(@settings.text(locale, Devices), rows, actions=[
-    if relay {
-      @rui.button(
-        variant=Secondary,
-        on_click=dispatch(OpenAddDevice),
-        @sidebar_messages.text(locale, AddDevice),
-      )
-    } else {
-      @html.nothing
-    },
-    @rui.button(
-      variant=Secondary,
-      disabled=console.busy || console.roster_sync.loading(),
-      on_click=dispatch(Console(RefreshClicked)),
-      @sidebar_messages.text(locale, Refresh),
-    ),
-  ])
+  device_settings_form(dispatch, locale, console, relay, bridges).render()
 }
 
 ///|

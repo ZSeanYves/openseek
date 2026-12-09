@@ -23,21 +23,25 @@ async function installIPhoneConsole(page) {
   // Supply the same app marker and WebKit message destination as the iPhone.
   await page.addInitScript({ content: `
     Object.defineProperty(navigator, 'userAgent', { value: navigator.userAgent + ' SeekMoonIOS/0.1.0' });
-    window.iphone = {};
+    window.iphone = {act(group, id = '') {
+      const owner = group === 'panel' || group === 'skills' ? this.panel : this.update;
+      return window.consoleShellV1.perform(owner?.data?.token, group, id);
+    },
+      refresh() { return window.consoleShellV1.refresh(this.update.data.token); }};
     window.webkit = { messageHandlers: {
       consoleComposerV1: {postMessage(message) { if (message.event === 'state') window.iphone.composer = message; }},
       consoleCloudHistoryV1: { postMessage(rows) { window.iphone.history = rows; } },
-      consoleNavigation: { postMessage(message) {
+      consoleShellV1: { postMessage(message) {
       window.iphone[message.event] = message;
       if (message.event === 'glass' && message.data.transfer)
-        queueMicrotask(() => window.consoleGlassPrepared(message.data.transfer.token, true));
+        queueMicrotask(() => window.consoleShellV1.glassPrepared(message.data.transfer.token, true));
     } } } };
     ${composer}
-    document.addEventListener('DOMContentLoaded', () => {
+    {
       const mobile = {style: ${JSON.stringify(style)}, nativeMenu: true, hostedGlass: true};
       ${surfaces}
       ${navigation}
-    }, { once: true });
+    }
   ` });
   return cloud;
 }
@@ -77,6 +81,7 @@ test('Android opens Cloud history and sends from its web editor', { tag: '@webki
     window.openseekAndroidNav = { postMessage(raw) {
       const message = JSON.parse(raw);
       if (message.event === 'update') window.androidCatalog = message.data;
+      if (message.event === 'panel') window.androidPanel = message;
     } };
     ${bridge}({style: ''});
   ` });
@@ -93,12 +98,22 @@ test('Android opens Cloud history and sends from its web editor', { tag: '@webki
   expect(cloud.histories.get(sessionB).messages.find(message => message.kind === 'user').data.content).toBe('From the Android editor');
   await expect(page.locator('#transcript')).toContainText('您好 🌙 — calculation complete.');
   await expect(page.locator('#stop')).toHaveCount(0);
+  await expect.poll(() => page.evaluate(() => window.androidCatalog?.remote.devices)).toEqual([
+    expect.objectContaining({id: 'remote.device-a', online: true}),
+  ]);
+  expect(await page.evaluate(() => typeof window.consoleShellV1)).toBe('undefined');
+  expect(await page.evaluate(() => window.__openseekNavAction('tool', 'settings'))).toBe(true);
+  const panel = () => page.evaluate(() => window.androidPanel?.data);
+  await expect.poll(panel).toMatchObject({overview: true});
+  const remote = (await panel()).sections.find(section => section.sourceID === 'settings-tab-remote');
+  expect(await page.evaluate(id => window.__openseekSettingsAction(id), remote.id)).toBe(true);
+  await expect.poll(panel).toMatchObject({hosted: false, rows: [expect.objectContaining({title: 'Test Mac'})]});
 });
 
 test('iPhone navigation starts a Cloud draft and opens the Skills and Settings panels', { tag: '@webkit-layout' }, async ({ page }) => {
   await installIPhoneConsole(page);
   await page.goto(authOrigin + '/cloud');
-  const act = (action, id = '') => page.evaluate(([a, i]) => window.consoleNavigationAction(a, i), [action, id]);
+  const act = (action, id = '') => page.evaluate(([a, i]) => window.iphone.act(a, i), [action, id]);
   await expect.poll(() => page.evaluate(() => window.iphone.update?.data)).toMatchObject({
     account: 'octocat', canCreate: true, canImport: true,
     tools: expect.arrayContaining([{id: 'skills', title: expect.any(String), enabled: true},
@@ -109,15 +124,47 @@ test('iPhone navigation starts a Cloud draft and opens the Skills and Settings p
   expect(await act('tool', 'skills')).toBe(true);
   const panel = () => page.evaluate(() => window.iphone.panel);
   await expect.poll(panel).toMatchObject({mode: 'list'});
-  expect(await page.evaluate(() => window.consoleSkillsAction(window.iphone.panel.data.close.id))).toBe(true);
+  expect(await page.evaluate(() => window.iphone.act('skills', window.iphone.panel.data.close.id))).toBe(true);
   await expect(page.locator('#skills-dialog')).toBeHidden();
   await expect.poll(panel).toMatchObject({mode: null, data: null});
   await expect(page.locator('[data-ios-native-menu]')).toBeAttached();
   expect(await act('tool', 'settings')).toBe(true);
   await expect.poll(panel).toMatchObject({
     mode: 'settings',
-    data: {overview: true, hosted: true, section: 'settings-panel-general', identity: {name: 'octocat'}},
+    data: {overview: true, hosted: true, section: 'general', identity: {name: 'octocat'}},
   });
+});
+
+test('iPhone settings commands survive renamed web controls and expire with their page', { tag: '@webkit-layout' }, async ({ page }) => {
+  await installIPhoneConsole(page);
+  await page.goto(authOrigin + '/cloud/session/' + sessionA);
+  await expect.poll(() => page.evaluate(() => window.iphone.update?.data?.account)).toBe('octocat');
+  const token = await page.evaluate(() => window.iphone.update.data.token);
+  expect(await page.evaluate(() => window.iphone.act('tool', 'settings'))).toBe(true);
+  const panel = () => page.evaluate(() => window.iphone.panel?.data);
+  await expect.poll(panel).toMatchObject({overview: true});
+  const devices = (await panel()).sections.find(section => section.sourceID === 'remote');
+  // The native screen still has to open Devices without finding a tab or using its label.
+  await page.locator('#settings-tab-remote').evaluate(button => {
+    button.className = 'redesigned-tab';
+    button.textContent = 'Changed web label';
+    button.addEventListener('click', event => event.stopImmediatePropagation(), {capture: true});
+  });
+  expect(await page.evaluate(id => window.iphone.act('panel', id), devices.id)).toBe(true);
+  await expect.poll(panel).toMatchObject({section: 'remote', rows: [expect.objectContaining({title: 'Test Mac'})]});
+  const remove = (await panel()).rows[0].controls.find(action => action.sourceID === 'remove');
+  await page.locator('#settings-panel-remote button').evaluateAll(buttons => buttons.forEach(button => {
+    button.addEventListener('click', event => event.stopImmediatePropagation(), {capture: true});
+  }));
+  expect(await page.evaluate(id => window.iphone.act('panel', id), remove.id)).toBe(true);
+  await expect(page.locator('#remove-device-dialog')).toBeVisible();
+  expect(await page.evaluate(id => window.iphone.act('panel', id), remove.id)).toBe(false);
+  await page.getByRole('button', {name: 'Cancel', exact: true}).click();
+  await expect.poll(panel).toMatchObject({section: 'remote'});
+  await page.goto(authOrigin + '/cloud/session/' + sessionB);
+  await expect.poll(() => page.evaluate(() => window.iphone.update?.data?.canCreate)).toBe(true);
+  expect(await page.evaluate(old => window.consoleShellV1.perform(old, 'newCloud', ''), token)).toBe(false);
+  await expect(page).toHaveURL(authOrigin + '/cloud/session/' + sessionB);
 });
 
 test('iPhone native edits and actions reach only the mounted Cloud draft', { tag: '@webkit-layout' }, async ({ page }) => {
@@ -132,12 +179,12 @@ test('iPhone native edits and actions reach only the mounted Cloud draft', { tag
   const text = '第一行 🌙\nSecond line';
   const edit = {revision: 1, text};
   const dialog = page.getByRole('dialog');
-  expect(await page.evaluate(() => window.consoleNavigationAction('tool', 'settings'))).toBe(true);
+  expect(await page.evaluate(() => window.iphone.act('tool', 'settings'))).toBe(true);
   await expect(dialog).toBeVisible();
   expect(await act(token, 'edit', edit)).toBe(true);
   expect(await act(token, 'send', {intent: 'send', text})).toBe(false);
   await expect.poll(() => page.evaluate(() => window.iphone.panel?.mode)).toBe('settings');
-  expect(await page.evaluate(() => window.consoleSettingsAction(window.iphone.panel.data.close))).toBe(true);
+  expect(await page.evaluate(() => window.iphone.act('panel', window.iphone.panel.data.close))).toBe(true);
   await expect(dialog).toBeHidden();
   await expect.poll(state).toMatchObject({text, actions: expect.arrayContaining([{id: 'send', intent: 'send', label: 'Send', enabled: true}])});
   // The native renderer owns these controls. Opening, editing and sending a
@@ -152,12 +199,37 @@ test('iPhone native edits and actions reach only the mounted Cloud draft', { tag
   await expect.poll(state).toMatchObject({text: '', actions: expect.arrayContaining([{id: 'stop', intent: 'stop', label: 'Stop', enabled: true}])});
   expect(await act(token, 'stop', {intent: 'stop', text: ''})).toBe(true);
   await expect.poll(() => cloud.controlState(sessionA).data.status).toBe('stopping');
-  expect(await page.evaluate(() => window.consoleNavigationAction('newCloud', ''))).toBe(true);
+  expect(await page.evaluate(() => window.iphone.act('newCloud', ''))).toBe(true);
   await expect.poll(state).toMatchObject({token: expect.not.stringMatching(token), text: ''});
   expect(await act(token, 'edit', {...edit, revision: 2})).toBe(false);
   expect(await act(token, 'send', {intent: 'send', text})).toBe(false);
   await expect.poll(state).toMatchObject({text: '', revision: 0});
   expect(cloud.postCount).toBe(1);
+});
+
+test('iPhone jumps to the live tail through the current transcript action', { tag: '@webkit-layout' }, async ({ page }) => {
+  const cloud = await installIPhoneConsole(page);
+  const content = Array.from({length: 75}, (_, line) => 'Answer line ' + line).join('\n\n');
+  cloud.historyTurns.set(sessionA, [{
+    messages: [{task_id: 'turn-1', kind: 'user', data: {}, created_at: 1, id: 1, engine_sequence: 1}],
+    events: [
+      {sequence: 1, item: {kind: 'user', payload: {content: 'Question'}}},
+      {sequence: 2, item: {kind: 'assistant', payload: {content}}},
+      {sequence: 3, item: {kind: 'terminal', payload: {kind: 'finished'}}},
+    ],
+  }]);
+  await page.goto(authOrigin + '/cloud/session/' + sessionA);
+  const transcript = page.locator('#transcript');
+  await expect(transcript).toContainText('Answer line 74');
+  await expect.poll(() => transcript.evaluate(node => node.scrollTop)).toBeGreaterThan(500);
+  await transcript.evaluate(node => { node.scrollTop -= 500; });
+  await expect.poll(() => page.evaluate(() => !!window.iphone.glass?.data?.jump)).toBe(true);
+  await page.locator('[data-ios-anchor=jump]').evaluate(button => button.addEventListener(
+    'click', event => event.stopImmediatePropagation(), {capture: true},
+  ));
+  expect(await page.evaluate(() => window.consoleShellV1.jumpLatest(window.iphone.glass.data.owner))).toBe(true);
+  await expect.poll(() => page.evaluate(() => window.iphone.glass?.data?.jump)).toBeNull();
+  await expect.poll(() => transcript.evaluate(node => node.scrollHeight - node.clientHeight - node.scrollTop)).toBeLessThan(2);
 });
 
 test('iPhone passes pasted images and Return to the active workspace composer', {tag: '@webkit-layout'}, async ({ page }) => {
@@ -207,7 +279,7 @@ test('iPhone hands a provisional Cloud message over to history exactly once', { 
   cloud.pauseCreate = new Promise(done => { release = done; });
   await page.goto(authOrigin + '/cloud');
   await expect.poll(() => page.evaluate(() => window.iphone.update?.data?.canCreate)).toBe(true);
-  await page.evaluate(() => window.consoleNavigationAction('newCloud', ''));
+  await page.evaluate(() => window.iphone.act('newCloud', ''));
   const state = () => page.evaluate(() => window.iphone.composer?.data);
   await expect.poll(state).toMatchObject({disabled: false, text: ''});
   const {token} = await state();
@@ -254,7 +326,7 @@ test('iPhone remote projects keep device identities, project history and actions
   ] } }));
   await page.goto(authOrigin + '/cloud/session/' + sessionA);
   const remote = () => page.evaluate(() => window.iphone.update?.data?.remote);
-  const act = (action, id) => page.evaluate(([action, id]) => window.consoleNavigationAction(action, id), [action, id]);
+  const act = (action, id) => page.evaluate(([action, id]) => window.iphone.act(action, id), [action, id]);
   await expect.poll(remote).toMatchObject({
     devices: [
       { id: 'remote.device-a', name: 'Lab Mac', hostname: 'east.local', online: true },
@@ -274,6 +346,10 @@ test('iPhone remote projects keep device identities, project history and actions
   expect(first.id).not.toBe(second.id);
   expect(catalog.projects).toHaveLength(2);
   expect(JSON.stringify(catalog)).not.toContain('Cloud fixture');
+  await page.locator('aside .workspace-row').evaluateAll(rows => rows.forEach(row => {
+    row.classList.replace('workspace-row', 'redesigned-workspace');
+    row.querySelectorAll('button').forEach(button => button.addEventListener('click', event => event.stopImmediatePropagation(), {capture: true}));
+  }));
   expect(await act('more', first.id)).toBe(true);
   await expect.poll(async () => (await remote()).projects.find(p => p.id === first.id)?.chats.length).toBe(9);
   expect(await act('chat', second.chats[0].id)).toBe(true);
@@ -313,7 +389,7 @@ test('iPhone workspaces distinguish a pending or failed project read from an emp
     projects: [],
   });
   cloud.device.rpcErrors.delete('workspace.list');
-  await page.evaluate(() => window.consoleRefreshWorkspaces());
+  await page.evaluate(() => window.iphone.refresh());
   await expect.poll(remote).toMatchObject({devices: [{projectNotice: null}], projects: []});
 });
 
@@ -331,17 +407,17 @@ test('iPhone workspace refresh picks up a restarted computer and rechecks a reje
   });
   await page.goto(authOrigin + '/cloud/session/' + sessionA);
   const remote = () => page.evaluate(() => window.iphone.update?.data?.remote);
-  const refresh = () => page.evaluate(() => window.consoleRefreshWorkspaces());
+  const refresh = () => page.evaluate(() => window.iphone.refresh());
   await expect.poll(remote).toMatchObject({devices: [{online: false}], projects: [], loading: false});
   const before = requests;
   online = true;
   cloud.device.hostProtocol = supported - 1;
   pending = Promise.withResolvers();
   expect(await page.evaluate(() => {
-    const first = window.consoleRefreshWorkspaces();
+    const first = window.iphone.refresh();
     window.refreshFinished = false;
     first.then(() => { window.refreshFinished = true; });
-    return first === window.consoleRefreshWorkspaces();
+    return first === window.iphone.refresh();
   })).toBe(true);
   await expect.poll(() => requests).toBe(before + 1);
   await expect.poll(remote).toMatchObject({loading: true, devices: [{id: 'remote.device-a'}]});
@@ -374,7 +450,7 @@ test('iPhone imports a Cloud conversation from JSON and shares a workspace file'
   const cloud = await installIPhoneConsole(page);
   await page.goto(authOrigin + '/cloud/session/' + sessionA);
   await expect(page.locator('[data-ios-native-menu]')).toBeAttached();
-  await page.evaluate(() => window.consoleNavigationAction('importCloud', ''));
+  await page.evaluate(() => window.iphone.act('importCloud', ''));
   const dialog = page.locator('#session-import-dialog:modal');
   const chooser = page.waitForEvent('filechooser');
   await dialog.getByRole('button', {name: 'Import JSON file'}).click();
@@ -391,7 +467,7 @@ test('iPhone imports a Cloud conversation from JSON and shares a workspace file'
   cloud.device.mockRpc({ 'fs.share_file': { status: 'shared', url: shareUrl } });
   await page.goto(authOrigin + '/device/device-a/chat/session/session-1');
   await expect(page.locator('[data-ios-native-menu]')).toBeAttached();
-  expect(await page.evaluate(() => window.consoleNavigationAction('header', 'Show panel'))).toBe(true);
+  expect(await page.evaluate(() => window.iphone.act('header', 'files'))).toBe(true);
   await page.locator('.dock-launcher').getByRole('button', {name:/^Files /}).click();
   await page.getByRole('treeitem', {name: 'note.txt', exact: true}).click();
   await page.locator('.viewer-breadcrumb').getByRole('button', {name: 'Share', exact: true}).click();
