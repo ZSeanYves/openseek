@@ -1,37 +1,19 @@
 import { test, expect } from './support/test.js';
 import { CloudHarness, authOrigin, sessionA, sessionB } from './support/cloud_harness.js';
+import { drawerDomains, installShell, perform, snapshot } from './support/mobile_shell.js';
 
 test.use({viewport: {width: 393, height: 851}, isMobile: true, hasTouch: true});
-
-const drawerDomains = ['page', 'account', 'cloudHistory', 'sidebar', 'workspaces'];
-
-function installNativeDrawer(page) {
-  return page.addInitScript(capabilities => {
-    window.seekMoonMobileShellHost = {version: 2, capabilities};
-    window.openseekAndroidMobileShellV2 = {postMessage(raw) {
-      const message = JSON.parse(raw);
-      if (message.type === 'state' && message.domain === 'sidebar') window.drawer = message.data;
-    }};
-  }, drawerDomains);
-}
 
 test('the native drawer opens a Web form and system Back dismisses it once', {tag: '@webkit-layout'}, async ({page}) => {
   const cloud = new CloudHarness(page);
   await cloud.install();
-  await installNativeDrawer(page);
+  await installShell(page, drawerDomains);
   await page.addInitScript(() => Object.defineProperty(HTMLDialogElement.prototype, 'requestClose', {value: undefined}));
   await page.goto(authOrigin + '/cloud/session/' + sessionA);
-  await expect.poll(() => page.evaluate(() => window.drawer?.actions.map(row => row.id))).toContain('importCloud');
-  const scope = await page.evaluate(() => window.drawer.scope);
-  function importConversation(scope) {
-    return page.evaluate(scope => {
-      const shell = window.consoleMobileShellV2;
-      return shell.dispatch({version: 2, type: 'command', domain: 'sidebar', action: 'importCloud',
-        data: {account: window.drawer.account, scope}, documentId: shell.documentId, requestId: crypto.randomUUID()});
-    }, scope);
-  }
-  expect(await importConversation('retired-account')).toBe(false);
-  expect(await importConversation(scope)).toBe(true);
+  await expect.poll(async () => (await snapshot(page, 'sidebar'))?.actions.map(row => row.id)).toContain('importCloud');
+  const {account, scope} = await snapshot(page, 'sidebar');
+  expect(await perform(page, 'sidebar', 'importCloud', {account, scope: 'retired-account'})).toBe(false);
+  expect(await perform(page, 'sidebar', 'importCloud', {account, scope})).toBe(true);
   const dialog = page.getByRole('dialog', {name: 'Import conversation', exact: true});
   await expect(dialog).toBeVisible();
   await page.evaluate(() => document.activeElement.blur());
@@ -47,9 +29,9 @@ test('a chat stays readable and accepts a reply after rotating with a native dra
     {kind: 'assistant_message', task_id: 'draft', data: {content: message}, created_at: 1},
   ]});
   await cloud.install();
-  await installNativeDrawer(page);
+  await installShell(page, drawerDomains);
   await page.goto(authOrigin + '/cloud/session/' + sessionA);
-  await expect.poll(() => page.evaluate(() => window.drawer?.account)).toBe('123');
+  await expect.poll(() => snapshot(page, 'sidebar')).toMatchObject({account: '123'});
   await page.setViewportSize({width: 932, height: 430});
   const transcript = page.locator('#transcript');
   await expect(transcript.getByText(message, {exact: true})).toBeInViewport();
@@ -59,6 +41,40 @@ test('a chat stays readable and accepts a reply after rotating with a native dra
   await page.getByRole('button', {name: 'Send', exact: true}).click();
   await expect(transcript.getByText(reply, {exact: true})).toBeInViewport();
   await expect.poll(() => cloud.postCount).toBe(1);
+});
+
+test('the drawer retries Cloud history once and retires a signed-out account', {tag: '@webkit-layout'}, async ({page}) => {
+  const cloud = new CloudHarness(page);
+  cloud.listOffline = true;
+  await cloud.install();
+  await installShell(page, ['account', 'cloudHistory', 'sidebar', 'workspaces']);
+  await page.goto(authOrigin + '/device/device-a/chat/session/session-1');
+  const catalog = () => snapshot(page, 'sidebar');
+  const act = ({account, scope}, action) => perform(page, 'sidebar', action, {account, scope});
+  const canRetry = async () => (await catalog())?.actions.some(item => item.id === 'retry');
+  await expect.poll(canRetry).toBe(true);
+  const first = await catalog();
+  cloud.listOffline = false;
+  const pending = Promise.withResolvers();
+  cloud.pauseList = pending.promise;
+  try {
+    expect(await act(first, 'retry')).toBe(true);
+    await expect.poll(canRetry).toBe(false);
+    expect(await act(first, 'retry')).toBe(false);
+  } finally { pending.resolve(); }
+  await expect.poll(catalog).toMatchObject({notice: null});
+  expect(await act(first, 'scheduled')).toBe(true);
+  await expect(page.getByRole('heading', {name: 'Scheduled tasks'})).toBeVisible();
+  expect(await act(first, 'settings')).toBe(true);
+  const account = page.getByRole('region', {name: 'MoonBit 365 account', exact: true});
+  await account.getByRole('button', {name: 'Sign out', exact: true}).click();
+  await expect.poll(catalog).toBeNull();
+  expect(await act(first, 'settings')).toBe(false);
+  cloud.userId = '789';
+  await account.getByRole('button', {name: 'Sign in', exact: true}).click();
+  await page.waitForFunction(id => window.snapshots?.sidebar?.account === id, cloud.userId);
+  expect(await act(first, 'newCloud')).toBe(false);
+  expect(await act(await catalog(), 'newCloud')).toBe(true);
 });
 
 for (const offer of ['detached host', 'missing workspaces']) {

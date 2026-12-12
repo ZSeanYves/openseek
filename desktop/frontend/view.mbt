@@ -2283,7 +2283,7 @@ fn view(
   sidebar_html : @html.Html,
   shell_overlays : (@html.Html, @html.Html, @html.Html),
   workspace_settings_html : @html.Html,
-  legacy_workspace_dom~ : Bool = false,
+  legacy_android_workspaces~ : Bool = false,
   native_sidebar_toggle~ : Bool = false,
   native_chat_header~ : Bool = false,
   native_page? : NativePageLifecycle,
@@ -2520,9 +2520,8 @@ fn view(
   } else {
     sidebar_attrs
   }
-  let sidebar_attrs = if legacy_workspace_dom {
-    // A paired computer can have zero projects. Give the native browser the
-    // same device list and identity that own the WebView's project actions.
+  let sidebar_attrs = if legacy_android_workspaces {
+    // Android 0.2.76–0.2.78 read this roster even for devices with no projects.
     let roster : Json = {
       "devices": model.devices.map(device => {
         device.workspace_device(model.locale, online=device.is_online())
@@ -2688,12 +2687,11 @@ fn view(
     model.bridge_state() is BridgeLost(message) {
     children.push(bridge_lost_overlay(locale=model.locale, message))
   }
-  if legacy_workspace_dom && model.console.auth is AuthSignedIn(..) {
+  if legacy_android_workspaces && model.console.auth is AuthSignedIn(..) {
     // The native pull gesture invokes the same command as Settings. Its
     // completion follows the roster generation even for an unchanged reply.
     children.push(
       @html.button(
-        id="ios-refresh-devices",
         hidden=true,
         type_="button",
         value=model.console.roster_request_generation.to_string(),
