@@ -184,20 +184,42 @@ Native ownership checks use the HTTPS origin, not an application route. The
 whether login, Back or file selection is available. CSR route parsing and history
 belong to the frontend.
 
-The Android shell appends `SeekMoonAndroid/<version> SeekMoonNativeNav/1` to
-the WebView's default User-Agent before loading any page. The frontend reads
-these tokens at startup to hide “Download apps”, expose the remote device
-roster (`data-remote-roster`) and refresh hook for native Workspaces, and enable
-native composer pickers while keeping older APKs on the web sidebar.
+The Android shell adds `SeekMoonAndroid/<version>`, `SeekMoonNativeNav/1`
+and `SeekMoonMobileShell/2` to the WebView user agent. It registers the
+[shared bridge](app/src/main/java/com/moonbit/openseek/ConsoleBridge.kt)
+at document start on the trusted console origin. Cleartext, mixed content
+and file URL access are disabled. Inspection is debug-only.
 
-The iPhone and Android sidebars share the [Cloud history subscription](../desktop/frontend/native_cloud_history.mbt).
-It publishes recent chats with their account and session IDs. Compose receives the list through
-`openseekAndroidCloudHistoryV1` and calls `consoleCloudHistoryV1.open(account, session)`
-when a chat is selected. Older APKs and older downloaded frontend bundles use the existing
-navigation channel for history. Workspaces, settings and Skills use the document-start bridge
-on the trusted console origin. If the web layout is unrecognized, the original web sidebar remains
-accessible. Cleartext, mixed content and file URL access are disabled; backup is
-disabled and inspection is debug-only.
+## Mobile shell compatibility
+
+Each document negotiates capabilities before the frontend mounts. The
+[shared shell](../desktop/frontend/mobile_shell/transport.mbt) enables
+the native drawer only when the host offers account, Cloud history, sidebar
+and workspaces together. Opening a Cloud chat uses its account and session
+IDs. Android retains the Web editor throughout.
+
+| Android host | Behavior with the current Browser bundle |
+| --- | --- |
+| 0.2.51–0.2.52 | Bundled assets only. These tags predate the Browser updater. |
+| 0.2.53–0.2.75 | Web sidebar and Web send preview. Hosts before 0.2.70 use the original console origin. |
+| 0.2.76–0.2.77 | `openseekAndroidNav` reads Web navigation, history and workspaces. Its script handles the outgoing preview. |
+| 0.2.78 | Same navigation bridge, with `openseekAndroidCloudHistoryV1` for [Cloud history](../desktop/frontend/native_cloud_history.mbt). |
+| 0.2.79 | V2 drawer, transcript and presentations. The navigation bridge still relays appearance. |
+| Hosts offering V2 `appearance` and all navigation capabilities | The navigation script skips its observers. Compose receives theme and canvas directly. |
+
+The [Browser minimum](frontend.json) remains 0.2.51. The Web roster
+(`data-remote-roster`), refresh button (`data-native-refresh-devices`) and
+Android history V1 publisher can retire once every supported APK negotiates
+the V2 drawer (first shipped in 0.2.79) and the upgrade path has been verified.
+Every Android navigation host since 0.2.76 recognizes the refresh attribute.
+
+The reverse direction has a separate lifetime. Keep the APK's history,
+navigation and preview adapters while a rollback can select a pre-V2 Browser
+bundle. Keep the appearance fallback until all selectable bundles publish
+`appearance`. Before removal, open two same-title chats and refresh Workspaces
+on the oldest supported host with the new bundle. Repeat on the new host
+with the oldest rollback bundle, then return to the packaged bundle on a new
+WebView. Verify the served script digest on every switch.
 
 Back closes native overlays first (Settings picker/section, Skills bar, Remote
 Workspaces, Sidebar drawer), then dispatches the frontend's cancelable
@@ -207,13 +229,11 @@ the task to the background.
 
 ## Validation
 
-Shared mobile layout, Chat/Connect entry and offline behavior are browser
-features. Their tests live under `desktop/e2e/tests` and require no Android
-build; see [Desktop end-to-end tests](../desktop/e2e/README.md). Android adds
-only native authentication, insets/lifecycle, Back, file picking, downloads and
-packaging. The shared frontend's `/assets/` resources are answered from the
-APK or the downloaded release, never fetched per request. The APK adds no styling: which controls a phone or tablet shows is the
-shared bundle's responsive layout, as in a mobile browser.
+The [browser tests](../desktop/e2e/README.md) exercise the shared frontend,
+including fallback behavior when a capability is missing. The installed APK
+additionally supplies Compose controls, a [mobile stylesheet](app/src/main/res/raw/console_mobile.css)
+and the WebView message channels. It serves `/assets/` from the APK or the
+selected Browser release. Use the emulator checks below to exercise this boundary.
 
 WebView cannot fetch a `blob:` download and drops the anchor's `download`
 name. A document-start script on the application origin remembers each blob

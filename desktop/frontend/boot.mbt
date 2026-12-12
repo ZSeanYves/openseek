@@ -522,18 +522,21 @@ fn SidebarDispatcher::actions(self : SidebarDispatcher) -> @sidebar.Actions {
 }
 
 ///|
-/// A component is enabled only when its versioned channel exists in this host.
-extern "js" fn native_component_publisher(
-  ios_channel : String,
-  android_channel : String,
+extern "js" fn android_navigation_available() -> Bool =
+  #|() => typeof window.openseekAndroidNav?.postMessage === "function"
+
+///|
+/// Older iOS archives use WebKit object messages. The only V1 component
+/// shipped in Android is Cloud History, which receives JSON text.
+extern "js" fn legacy_component_publisher(
+  channel : String,
+  android~ : Bool,
 ) -> @js.Nullable[(String) -> Unit] =
-  #|(iosChannel, androidChannel) => {
+  #|(channel, android) => {
   #|  if (window !== window.top || location.origin !== "https://moonbit365.com") return null;
-  #|  const ios = window.webkit?.messageHandlers?.[iosChannel];
-  #|  if (typeof ios?.postMessage === "function") return json => ios.postMessage(JSON.parse(json));
-  #|  const android = window[androidChannel];
-  #|  if (typeof android?.postMessage === "function") return json => android.postMessage(json);
-  #|  return null;
+  #|  const target = (android ? window : window.webkit?.messageHandlers)?.[channel];
+  #|  if (typeof target?.postMessage !== "function") return null;
+  #|  return json => target.postMessage(android ? json : JSON.parse(json));
   #|}
 
 ///|
@@ -563,82 +566,53 @@ fn main {
     .bind(value => (@js.Cast::into(value) : String?))
     .unwrap_or("")
   let android = user_agent.contains(" SeekMoonAndroid/")
-  fn legacy_publisher(
-    ios : String,
-    android_name : String,
-  ) -> ((String) -> Unit)? {
-    if android || user_agent.contains(" SeekMoonIOS/") {
-      native_component_publisher(ios, android_name).to_option()
-    } else {
-      None
-    }
-  }
+  let ios = user_agent.contains(" SeekMoonIOS/")
+  let android_nav = android && android_navigation_available()
   fn mobile_publisher(
-    ios : String,
-    android_name : String,
     domain : @mobile_shell.Domain,
+    ios_channel : String,
   ) -> ((String) -> Unit)? {
     match @mobile_shell.publisher(domain) {
       Some(send) => Some(send)
-      None => legacy_publisher(ios, android_name)
+      None if ios =>
+        legacy_component_publisher(ios_channel, android=false).to_option()
+      None => None
     }
   }
-  let native_page = mobile_publisher(
-    "consolePageV1",
-    "openseekAndroidPageV1",
-    Page,
-  ).map(NativePageLifecycle::new)
-  let native_history = if @mobile_shell.owns(CloudHistory) {
+  let native_page = mobile_publisher(Page, "consolePageV1").map(
+    NativePageLifecycle::new,
+  )
+  let native_history = if @mobile_shell.owns(CloudHistory) || (!ios && !android) {
     None
   } else {
-    legacy_publisher("consoleCloudHistoryV1", "openseekAndroidCloudHistoryV1")
+    let channel = if android {
+      "openseekAndroidCloudHistoryV1"
+    } else {
+      "consoleCloudHistoryV1"
+    }
+    legacy_component_publisher(channel, android~).to_option()
   }
-  let sidebar_publisher = mobile_publisher(
-    "consoleSidebarV1",
-    "openseekAndroidSidebarV1",
-    Sidebar,
-  )
-  let native_workspaces = mobile_publisher(
-    "consoleWorkspacesV1",
-    "openseekAndroidWorkspacesV1",
-    Workspaces,
-  )
-  let native_skills = mobile_publisher(
-    "consoleSkillsV1",
-    "openseekAndroidSkillsV1",
-    Skills,
-  )
-  let native_header = mobile_publisher(
-    "consoleChatHeaderV1",
-    "openseekAndroidChatHeaderV1",
-    ChatHeader,
-  )
-  let native_jump = mobile_publisher(
-    "consoleTranscriptV1",
-    "openseekAndroidTranscriptV1",
-    Transcript,
-  )
+  let sidebar_publisher = mobile_publisher(Sidebar, "consoleSidebarV1")
+  let native_workspaces = mobile_publisher(Workspaces, "consoleWorkspacesV1")
+  let native_skills = mobile_publisher(Skills, "consoleSkillsV1")
+  let native_header = mobile_publisher(ChatHeader, "consoleChatHeaderV1")
+  let native_jump = mobile_publisher(Transcript, "consoleTranscriptV1")
   let native_settings_devices = mobile_publisher(
-    "consoleSettingsDevicesV1",
-    "openseekAndroidSettingsDevicesV1",
     SettingsDevices,
+    "consoleSettingsDevicesV1",
   )
   let native_settings_mcp = mobile_publisher(
-    "consoleSettingsMCPV1",
-    "openseekAndroidSettingsMCPV1",
     SettingsMCP,
+    "consoleSettingsMCPV1",
   )
   let native_settings_navigation = mobile_publisher(
-    "consoleSettingsNavigationV1",
-    "openseekAndroidSettingsNavigationV1",
     SettingsNavigation,
+    "consoleSettingsNavigationV1",
   )
   let pending_settings_action : Ref[String?] = Ref(None)
   let native_composer = @mobile_shell.owns(Composer) ||
-    (user_agent.contains(" SeekMoonIOS/") && native_composer_available())
-  let native_sidebar = @mobile_shell.owns(Sidebar) ||
-    user_agent.contains(" SeekMoonIOS/") ||
-    user_agent.contains(" SeekMoonNativeNav/")
+    (ios && native_composer_available())
+  let native_sidebar = @mobile_shell.owns(Sidebar) || ios || android_nav
   // The input device is independent of window width: a narrow desktop
   // window still supports accepting a prediction with Tab.
   let mobile = !desktop && (android || user_agent.contains("Mobi"))
@@ -1096,9 +1070,9 @@ fn main {
           match slot {
             None => @rabbita.Val::constant(@html.nothing)
             Some(slot) => {
-              // Older Android shells insert their own outgoing bubble.
+              // Only the legacy Android navigation script inserts its own bubble.
               let show_submissions = native_composer ||
-                (mobile && (!android || @mobile_shell.owns(Transcript)))
+                (mobile && (!android_nav || @mobile_shell.owns(Transcript)))
               let input = state.map(model => {
                 model.transcript_input(show_submissions~)
               })
@@ -1395,7 +1369,7 @@ fn main {
           sidebar_html,
           shell_overlays,
           workspace_settings_html,
-          legacy_workspace_dom=native_sidebar && native_workspaces is None,
+          legacy_android_workspaces=android_nav && native_workspaces is None,
           native_sidebar_toggle=sidebar_publisher is Some(_) &&
             model.native_sidebar_opener() is Some(_),
           native_chat_header=native_header is Some(_),

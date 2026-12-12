@@ -753,7 +753,7 @@
                     refreshObserver.disconnect();
                     refreshObserver = null;
                 }
-                const button = document.querySelector('[data-native-refresh-devices], #ios-refresh-devices');
+                const button = document.querySelector('[data-native-refresh-devices]');
                 if (!isConsole() || !button) {
                     post({ event: 'refreshDone', token });
                     return false;
@@ -772,7 +772,7 @@
                     post({ event: 'refreshDone', token });
                 };
                 refreshObserver = new MutationObserver(() => {
-                    const current = document.querySelector('[data-native-refresh-devices], #ios-refresh-devices');
+                    const current = document.querySelector('[data-native-refresh-devices]');
                     if (!current || (!current.disabled && (alreadyLoading || current.value !== generation))) {
                         finish();
                     }

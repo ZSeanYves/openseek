@@ -1,21 +1,8 @@
 import { test, expect } from './support/test.js';
 import { CloudHarness, authOrigin, sessionA } from './support/cloud_harness.js';
+import { drawerDomains, installShell, perform, snapshot } from './support/mobile_shell.js';
 
 test.use({viewport: {width: 393, height: 851}, isMobile: true, hasTouch: true});
-
-async function installShell(page, capabilities) {
-  await page.addInitScript(capabilities => {
-    window.seekMoonMobileShellHost = {version: 2, capabilities};
-    window.snapshots = {};
-    window.openseekAndroidMobileShellV2 = {postMessage(raw) {
-      const message = JSON.parse(raw);
-      if (message.type === 'state') window.snapshots[message.domain] = message.data;
-      if (message.type === 'event' && message.domain === 'hostedSurfaces' && message.data.event === 'backdrop') {
-        window.backdropToken = message.data.token;
-      }
-    }};
-  }, capabilities);
-}
 
 async function openChat(page, cloud = new CloudHarness(page), capabilities = []) {
   const lines = Array.from({length: 80}, (_, i) => 'Transcript line ' + i);
@@ -24,23 +11,11 @@ async function openChat(page, cloud = new CloudHarness(page), capabilities = [])
     {kind: 'assistant_message', task_id: 'long', data: {content}, created_at: 1},
   ]});
   await cloud.install();
-  await installShell(page, ['page', 'account', 'cloudHistory', 'sidebar', 'workspaces',
+  await installShell(page, [...drawerDomains,
     'presentation', 'settingsNavigation', 'skills', 'chatHeader', 'transcript', ...capabilities]);
   await page.goto(authOrigin + '/cloud/session/' + sessionA);
   await expect.poll(() => snapshot(page, 'sidebar')).toMatchObject({account: '123'});
   return cloud;
-}
-
-function snapshot(page, domain) {
-  return page.evaluate(name => window.snapshots[name], domain);
-}
-
-function perform(page, domain, action, data) {
-  return page.evaluate(({domain, action, data}) => {
-    const shell = window.consoleMobileShellV2;
-    return shell.dispatch({version: 2, type: 'command', domain, action, data,
-      documentId: shell.documentId, requestId: crypto.randomUUID()});
-  }, {domain, action, data});
 }
 
 test('Page alone owns sign-in from the first render on Cloud and device links', {tag: '@webkit-layout'}, async ({page}) => {
@@ -152,7 +127,7 @@ test('an editor and transfer acknowledgements expire when their presentation clo
   await expect(form).toBeVisible();
   await expect.poll(() => snapshot(page, 'hostedSurfaces')).toMatchObject({transfer: {token: expect.any(String)}});
   const {transfer} = await snapshot(page, 'hostedSurfaces');
-  expect(await page.evaluate(() => window.backdropToken)).toBe(transfer.token);
+  expect(await page.evaluate(() => window.shellEvents.hostedSurfaces?.token)).toBe(transfer.token);
   const keyboard = {token: transfer.token, moving: true, visible: true};
   expect(await perform(page, 'hostedSurfaces', 'keyboard', keyboard)).toBe(true);
   await expect.poll(() => snapshot(page, 'hostedSurfaces')).toMatchObject({transfer: null});
